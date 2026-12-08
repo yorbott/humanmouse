@@ -5,7 +5,7 @@ import Foundation
 /// The defaults are taken from the human-motor-control literature (Fitts 1954,
 /// Flash & Hogan 1985, Meyer et al. 1988, Harris & Wolpert 1998) and tuned
 /// against recordings of real mouse use.
-public struct HumanProfile: Sendable {
+public struct HumanProfile: Sendable, Codable, Equatable {
     // MARK: Timing (Fitts' law: MT = a + b·log2(D/W + 1))
 
     /// Fitts intercept (s): reaction/initiation overhead of a submovement.
@@ -134,5 +134,36 @@ public struct HumanProfile: Sendable {
         case "fast": return .fast
         default: return nil
         }
+    }
+}
+
+// MARK: - Persistence
+
+/// Saves and loads profiles as JSON. The personal profile ("mine") lives in
+/// ~/Library/Application Support/humanmouse/profile.json.
+public enum ProfileStore {
+    public static var personalProfileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return base.appendingPathComponent("humanmouse/profile.json")
+    }
+
+    public static func load(from url: URL) throws -> HumanProfile {
+        try JSONDecoder().decode(HumanProfile.self, from: Data(contentsOf: url))
+    }
+
+    public static func save(_ profile: HumanProfile, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(profile).write(to: url, options: .atomic)
+    }
+
+    public static func loadPersonal() -> HumanProfile? {
+        try? load(from: personalProfileURL)
+    }
+
+    public static func savePersonal(_ profile: HumanProfile) throws {
+        try save(profile, to: personalProfileURL)
     }
 }

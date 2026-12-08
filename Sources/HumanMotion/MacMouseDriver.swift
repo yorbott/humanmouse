@@ -2,16 +2,14 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
-#if SWIFT_PACKAGE
-import HumanMotion  // separate module under SwiftPM; same module with `make build-swiftc`
-#endif
 
-enum DriverError: Error, CustomStringConvertible {
+public enum DriverError: Error, CustomStringConvertible {
     case notTrusted
     case userTookOver
+    case cancelled
     case eventCreationFailed
 
-    var description: String {
+    public var description: String {
         switch self {
         case .notTrusted:
             return """
@@ -21,6 +19,8 @@ enum DriverError: Error, CustomStringConvertible {
             """
         case .userTookOver:
             return "stopped: you moved the mouse yourself (use --no-guard to disable this check)"
+        case .cancelled:
+            return "stopped"
         case .eventCreationFailed:
             return "could not create a CGEvent"
         }
@@ -30,7 +30,7 @@ enum DriverError: Error, CustomStringConvertible {
 /// Button currently held by the driver, so a Ctrl-C never leaves a button stuck down.
 private var heldButtonForSignal: CGMouseButton? = nil
 
-func installInterruptHandler() {
+public func installInterruptHandler() {
     signal(SIGINT) { _ in
         if let button = heldButtonForSignal {
             let location = CGEvent(source: nil)?.location ?? .zero
@@ -48,19 +48,21 @@ func installInterruptHandler() {
 }
 
 /// Posts trajectories as real HID-level mouse events with precise timing.
-final class MacMouseDriver {
+public final class MacMouseDriver {
     private let source: CGEventSource?
     private let backingScale: Double
     private let desktop: CGRect
-    private(set) var lastPosted: CGPoint
+    public private(set) var lastPosted: CGPoint
     private var heldButton: CGMouseButton? = nil {
         didSet { heldButtonForSignal = heldButton }
     }
     private var deltaRemainder = CGPoint.zero
     private var guardStrikes = 0
-    var guardEnabled = true
+    public var guardEnabled = true
+    /// Polled before every event; return true to stop playback (throws DriverError.cancelled).
+    public var shouldStop: (() -> Bool)? = nil
 
-    init() {
+    public init() {
         // Share button/modifier state with the real HID input, so clicks and drags
         // combine correctly with whatever the user is holding.
         source = CGEventSource(stateID: .hidSystemState)
@@ -71,25 +73,25 @@ final class MacMouseDriver {
 
     // MARK: System queries
 
-    static func isTrusted(prompt: Bool) -> Bool {
+    public static func isTrusted(prompt: Bool) -> Bool {
         let options = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
     }
 
-    static func currentLocation() -> CGPoint {
+    public static func currentLocation() -> CGPoint {
         CGEvent(source: nil)?.location ?? .zero
     }
 
-    static func mainBackingScale() -> Double {
+    public static func mainBackingScale() -> Double {
         guard let mode = CGDisplayCopyDisplayMode(CGMainDisplayID()), mode.width > 0 else { return 1 }
         return max(1, Double(mode.pixelWidth) / Double(mode.width))
     }
 
-    static func mainDisplayBounds() -> CGRect {
+    public static func mainDisplayBounds() -> CGRect {
         CGDisplayBounds(CGMainDisplayID())
     }
 
-    static func desktopBounds() -> CGRect {
+    public static func desktopBounds() -> CGRect {
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return mainDisplayBounds() }
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
@@ -101,19 +103,20 @@ final class MacMouseDriver {
 
     /// Re-reads the real cursor position before a new action.
     @discardableResult
-    func syncCursor() -> Vec2 {
+    public func syncCursor() -> Vec2 {
         lastPosted = MacMouseDriver.currentLocation()
         deltaRemainder = .zero
         guardStrikes = 0
         return Vec2(Double(lastPosted.x), Double(lastPosted.y))
     }
 
-    var cursor: Vec2 { Vec2(Double(lastPosted.x), Double(lastPosted.y)) }
+    public var cursor: Vec2 { Vec2(Double(lastPosted.x), Double(lastPosted.y)) }
 
-    func play(_ samples: [TrajectorySample]) throws {
+    public func play(_ samples: [TrajectorySample]) throws {
         let start = DispatchTime.now().uptimeNanoseconds
         for sample in samples {
             sleep(until: start + UInt64(max(0, sample.t) * 1e9))
+            if let stop = shouldStop, stop() { throw DriverError.cancelled }
             let p = snap(sample.position)
             if p == lastPosted { continue }
             try checkForUserInput()
@@ -121,7 +124,7 @@ final class MacMouseDriver {
         }
     }
 
-    func press(_ button: CGMouseButton, clickState: Int64 = 1) throws {
+    public func press(_ button: CGMouseButton, clickState: Int64 = 1) throws {
         let type: CGEventType
         switch button {
         case .left: type = .leftMouseDown
@@ -132,7 +135,7 @@ final class MacMouseDriver {
         heldButton = button
     }
 
-    func release(_ button: CGMouseButton, clickState: Int64 = 1) throws {
+    public func release(_ button: CGMouseButton, clickState: Int64 = 1) throws {
         let type: CGEventType
         switch button {
         case .left: type = .leftMouseUp
@@ -144,7 +147,7 @@ final class MacMouseDriver {
     }
 
     /// Releases a button left down by an aborted action.
-    func releaseHeldButton() {
+    public func releaseHeldButton() {
         if let b = heldButton { try? release(b) }
     }
 
@@ -214,6 +217,75 @@ final class MacMouseDriver {
             if remaining > 2_000_000 {
                 usleep(UInt32((remaining - 1_500_000) / 1000))
             }
+        }
+    }
+}
+/// Records the real cursor by polling at ~1 kHz on a background thread.
+/// Only changes are stored, so a still mouse produces no samples (like real HID reports).
+public final class MouseRecorder {
+    private let lock = NSLock()
+    private var storage: [TrajectorySample] = []
+    private var thread: Thread?
+    private var running = false
+    private let start = DispatchTime.now().uptimeNanoseconds
+
+    public init() {}
+
+    /// Seconds since this recorder was created (the clock of all samples).
+    public var now: Double {
+        Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+    }
+
+    public func begin() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !running else { return }
+        running = true
+        let t = Thread { [weak self] in self?.loop() }
+        t.qualityOfService = .userInteractive
+        thread = t
+        t.start()
+    }
+
+    public func stop() {
+        lock.lock()
+        running = false
+        lock.unlock()
+    }
+
+    public var samples: [TrajectorySample] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    /// Samples with start <= t <= end.
+    public func samples(from startTime: Double, to endTime: Double) -> [TrajectorySample] {
+        samples.filter { $0.t >= startTime && $0.t <= endTime }
+    }
+
+    public func reset() {
+        lock.lock()
+        storage.removeAll()
+        lock.unlock()
+    }
+
+    private func loop() {
+        var last = CGPoint(x: CGFloat.nan, y: CGFloat.nan)
+        while true {
+            lock.lock()
+            let keepGoing = running
+            lock.unlock()
+            if !keepGoing { return }
+            let p = MacMouseDriver.currentLocation()
+            if p != last {
+                let sample = TrajectorySample(t: now, position: Vec2(Double(p.x), Double(p.y)))
+                lock.lock()
+                storage.append(sample)
+                lock.unlock()
+                last = p
+            }
+            usleep(1000)
         }
     }
 }

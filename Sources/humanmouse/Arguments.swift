@@ -11,7 +11,7 @@ struct CLIError: Error, CustomStringConvertible {
 /// Minimal argument parser: positionals, `--key value` options and `--flag` switches.
 struct Arguments {
     static let valued: Set<String> = [
-        "width", "seed", "profile", "speed", "rate", "count", "svg", "csv", "runs", "seconds", "hand",
+        "width", "seed", "profile", "profile-file", "out", "speed", "rate", "count", "svg", "csv", "runs", "seconds", "hand",
     ]
 
     var positional: [String] = []
@@ -59,11 +59,20 @@ struct Arguments {
 
     func profile() throws -> HumanProfile {
         var p = HumanProfile.standard
-        if let name = options["profile"] {
-            guard let named = HumanProfile.named(name) else {
-                throw CLIError("unknown profile '\(name)' (choose: standard, relaxed, precise, fast)")
+        if let path = options["profile-file"] {
+            p = try ProfileStore.load(from: URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+        } else if let name = options["profile"] {
+            if name.lowercased() == "mine" {
+                guard let mine = ProfileStore.loadPersonal() else {
+                    throw CLIError("no personal profile yet: run 'humanmouse learn' or calibrate in the app")
+                }
+                p = mine
+            } else {
+                guard let named = HumanProfile.named(name) else {
+                    throw CLIError("unknown profile '\(name)' (choose: standard, relaxed, precise, fast, mine)")
+                }
+                p = named
             }
-            p = named
         }
         if let speed = try double("speed") {
             guard speed > 0.1, speed < 5 else { throw CLIError("--speed must be between 0.1 and 5") }

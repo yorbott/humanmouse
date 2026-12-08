@@ -21,10 +21,13 @@ USAGE
   humanmouse stats file.csv           kinematic statistics of a recorded/simulated trajectory
   humanmouse plot file.csv [more.csv ...] --svg out.svg
                                       render CSV trajectories as an SVG
+  humanmouse learn file.csv [more.csv ...] [--width W] [--out profile.json]
+                                      learn your style from recordings; saves it as profile "mine"
 
 OPTIONS
   --width W        target size in points (default 24; bigger = faster, less careful)
-  --profile NAME   standard | relaxed | precise | fast
+  --profile NAME   standard | relaxed | precise | fast | mine
+  --profile-file F use a profile saved as JSON
   --speed F        tempo multiplier (e.g. 1.3 = 30% faster)
   --rate HZ        mouse report rate (default 125, gaming mice 500–1000)
   --hand left|right
@@ -56,6 +59,8 @@ do {
         try runStats(commandArgs)
     case "plot":
         try runPlot(commandArgs)
+    case "learn":
+        try runLearn(commandArgs)
     case "move", "click", "drag", "demo", "record", "check":
         #if os(macOS)
         try runMacCommand(command, commandArgs, session: session)
@@ -112,4 +117,28 @@ func runPlot(_ args: Arguments) throws {
     }
     let trajectories = try args.positional.map { TrajectoryCSV.decode(try readFile($0)) }
     try writeFile(out, SVGRenderer.render(trajectories, title: args.positional.joined(separator: ", ")))
+}
+
+func runLearn(_ args: Arguments) throws {
+    guard !args.positional.isEmpty else {
+        throw CLIError("usage: humanmouse learn file.csv [more.csv ...] [--width W] [--out profile.json]")
+    }
+    let width = try args.double("width") ?? 24
+    var trials: [Trial] = []
+    for path in args.positional {
+        let found = MovementSegmenter.trials(from: TrajectoryCSV.decode(try readFile(path)), assumedWidth: width)
+        print("\(path): \(found.count) movements")
+        trials += found
+    }
+    print("fitting a profile to \(trials.count) movements...")
+    let report = try ProfileFitter.fit(trials)
+    print(LearnReportFormatter.table(report))
+    for note in report.notes { print("note: \(note)") }
+    if let out = args.options["out"] {
+        try ProfileStore.save(report.profile, to: URL(fileURLWithPath: (out as NSString).expandingTildeInPath))
+        print("wrote \(out)  (use with --profile-file \(out))")
+    } else {
+        try ProfileStore.savePersonal(report.profile)
+        print("saved as your personal profile: \(ProfileStore.personalProfileURL.path)  (use with --profile mine)")
+    }
 }
