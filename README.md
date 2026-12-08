@@ -171,11 +171,12 @@ Klikken en scrollen van HumanMouse zelf tellen niet als "je bent terug". Alleen 
 2. **Meten.** Per beweging meet HumanMouse onder meer de bewegingstijd tegenover de moeilijkheid (Fitts), waar de topsnelheid valt, hoe ver de eerste slag te kort of te lang uitkomt, de kromming, het aantal correctieslagen, de meetfrequentie van je muis en je klikritme.
 3. **Schatten.** HumanMouse begint met directe schattingen en simuleert dan precies dezelfde bewegingen (zelfde start, doel en grootte). Elke parameter wordt bijgesteld tot de nagebootste bewegingen, gemeten met exact dezelfde code, dezelfde statistieken hebben als die van jou.
 4. **Vergelijken.** Je krijgt een tabel *jij tegenover nagebootst*, een Fitts-grafiek en dezelfde bewegingen naast elkaar getekend.
-5. **Bewaren of delen.** *Exporteer opname…* bewaart je ruwe bewegingen als JSON (bij kalibratie met de echte doelen). Via *Importeer…* analyseer je ze later opnieuw, of in de terminal met `humanmouse learn opname.json`.
+5. **Opslaan en samenvoegen.** *Opslaan als Mijn profiel* voegt de bewegingen toe aan je eerder opgeslagen bewegingen en leert het profiel opnieuw op alles samen. Meerdere kalibratierondes worden zo één profiel. Met *Begin opnieuw…* wis je alles.
+6. **Bewaren of delen.** *Exporteer opname…* bewaart je ruwe bewegingen als JSON (bij kalibratie met de echte doelen). Via *Importeer…* analyseer je er later een of meer tegelijk, of in de terminal met `humanmouse learn ronde1.json ronde2.json`.
 
 ### Hoe *Mijn profiel* beweegt
 
-Met *Opslaan als Mijn profiel* bewaart HumanMouse ook je bewegingen zelf (naast eerdere, dus vaker kalibreren geeft een rijkere bibliotheek). Vanaf 12 bruikbare bewegingen worden nieuwe bewegingen daaruit opgebouwd:
+Met *Opslaan als Mijn profiel* bewaart HumanMouse ook je bewegingen zelf (naast eerdere, dus vaker kalibreren geeft een rijkere bibliotheek), tot de laatste 800. Vanaf 12 bruikbare bewegingen worden nieuwe bewegingen daaruit opgebouwd:
 
 1. **Bibliotheek van je eigen bewegingen.** Voor elke nieuwe beweging kiest HumanMouse opgenomen bewegingen met een vergelijkbare afstand, richting en doelgrootte. Hij draait en rekt ze naar het nieuwe begin- en eindpunt, mengt er een tweede doorheen, varieert het tempo en landt binnen het doel zoals jij dat deed. Jouw eigenaardigheden blijven zo behouden, en geen twee bewegingen zijn gelijk.
 2. **Virtuele hand met terugkoppeling.** Waar niets vergelijkbaars is opgenomen (bijvoorbeeld een veel langere afstand), en voor een laatste correctie, stuurt een gesimuleerde hand de cursor naar het doel. De eerste slag is blind en net te hard of te zacht. Daarna ziet de hand met ongeveer 90 ms vertraging waar de cursor is, en stuurt bij. Doorschieten en terugveren ontstaan daardoor vanzelf, zonder boogjes per correctie.

@@ -78,6 +78,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var personal: HumanProfile? = ProfileStore.loadPersonal()
     /// Your saved movements; profile "mine" builds its movements from them.
     @Published private(set) var personalLibrary: MotionLibrary? = ProfileStore.loadPersonalLibrary()
+    /// How many movements are saved for Mijn profiel.
+    @Published private(set) var savedMovementCount: Int =
+        (try? TrialRecording.load(from: ProfileStore.personalRecordingURL))?.trials.count ?? 0
     @Published private(set) var isRunning = false
     @Published private(set) var isRecording = false
     @Published private(set) var isAnalysing = false
@@ -383,10 +386,19 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func importCSV(_ url: URL) {
-        analyse(source: "Bestand \(url.lastPathComponent)") {
-            let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-            return MovementSegmenter.trials(from: TrajectoryCSV.decode(text))
+    /// Analyses one or more files together: recordings exported from the app (.json) and
+    /// CSVs from `humanmouse record`.
+    func importFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let source = urls.count == 1 ? "Bestand \(urls[0].lastPathComponent)" : "\(urls.count) bestanden samen"
+        analyse(source: source) {
+            urls.flatMap { url -> [Trial] in
+                if url.pathExtension.lowercased() == "json" {
+                    return (try? TrialRecording.load(from: url).trials) ?? []
+                }
+                let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                return MovementSegmenter.trials(from: TrajectoryCSV.decode(text))
+            }
         }
     }
 
@@ -421,35 +433,51 @@ final class AppModel: ObservableObject {
         section = .analyse
     }
 
+    /// Adds the analysed movements to the saved ones and learns the profile again on all
+    /// of them together, so several calibration rounds make one profile.
     func savePersonal() {
-        guard let report = report else { return }
-        do {
-            try ProfileStore.savePersonal(report.profile)
-            personal = report.profile
-            if !lastTrials.isEmpty {
-                // Keep the movements themselves too (added to earlier ones): "Mijn profiel" is generated from them.
-                try ProfileStore.addToPersonalRecording(lastTrials, source: reportSource)
-                personalLibrary = ProfileStore.loadPersonalLibrary()
+        guard report != nil, !isAnalysing else { return }
+        let newTrials = lastTrials
+        let fallback = report
+        isAnalysing = true
+        status = "Samenvoegen met je opgeslagen bewegingen en opnieuw leren…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { () -> (FitReport, [Trial]) in
+                let all = try ProfileStore.addToPersonalRecording(newTrials, source: "Alle opgeslagen bewegingen").trials
+                let report = (try? ProfileFitter.fit(all)) ?? fallback!
+                try ProfileStore.savePersonal(report.profile)
+                return (report, all)
             }
-            choice = .mine
-            if let library = personalLibrary {
-                status = "Opgeslagen als Mijn profiel, met \(library.templates.count) van je eigen bewegingen"
-            } else {
-                status = "Opgeslagen als Mijn profiel (te weinig bewegingen om van na te bootsen; kalibreer voor meer)"
+            let library = ProfileStore.loadPersonalLibrary()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isAnalysing = false
+                switch result {
+                case let .success((report, all)):
+                    self.personal = report.profile
+                    self.personalLibrary = library
+                    self.savedMovementCount = all.count
+                    self.setReport(report, source: "Mijn profiel: \(all.count) opgeslagen bewegingen samen", trials: all)
+                    self.choice = .mine
+                    self.status = "Opgeslagen. Mijn profiel is opnieuw geleerd op al je \(all.count) opgeslagen bewegingen."
+                    self.regeneratePreview()
+                case let .failure(error):
+                    self.status = "Opslaan mislukt: \(error.localizedDescription)"
+                }
             }
-            regeneratePreview()
-        } catch {
-            status = "Opslaan mislukt: \(error.localizedDescription)"
         }
     }
 
-    func importRecording(_ url: URL) {
-        do {
-            let recording = try TrialRecording.load(from: url)
-            analyse(source: "\(recording.source), uit \(url.lastPathComponent)") { recording.trials }
-        } catch {
-            status = "Openen mislukt: \(error)"
-        }
+    /// Forgets Mijn profiel and all saved movements, to start over.
+    func clearPersonal() {
+        try? FileManager.default.removeItem(at: ProfileStore.personalRecordingURL)
+        try? FileManager.default.removeItem(at: ProfileStore.personalProfileURL)
+        personal = nil
+        personalLibrary = nil
+        savedMovementCount = 0
+        if choice == .mine { choice = .standard }
+        status = "Mijn profiel en de opgeslagen bewegingen zijn gewist"
+        regeneratePreview()
     }
 
     func exportRecording(to url: URL) {

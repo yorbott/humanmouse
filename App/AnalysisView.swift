@@ -73,6 +73,34 @@ struct AnalysisView: View {
 
     // MARK: Results
 
+    @State private var confirmClear = false
+
+    /// What is saved for Mijn profiel, and a way to start over.
+    private var savedSummary: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "tray.full")
+                .foregroundColor(.secondary)
+            Text(model.savedMovementCount == 0
+                 ? "Nog geen opgeslagen bewegingen. Opslaan bewaart deze bewegingen voor Mijn profiel."
+                 : "Mijn profiel: \(model.savedMovementCount) opgeslagen bewegingen. Opslaan voegt deze erbij en leert opnieuw op alles samen.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Spacer()
+            if model.savedMovementCount > 0 {
+                Button("Begin opnieuw…") { confirmClear = true }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .disabled(model.isAnalysing)
+            }
+        }
+        .alert("Mijn profiel wissen?", isPresented: $confirmClear) {
+            Button("Wis", role: .destructive) { model.clearPersonal() }
+            Button("Annuleer", role: .cancel) {}
+        } message: {
+            Text("Je \(model.savedMovementCount) opgeslagen bewegingen en het geleerde profiel worden verwijderd. Geëxporteerde bestanden blijven bewaard.")
+        }
+    }
+
     private func shown(_ report: FitReport) -> FitReport {
         guard let library = report.library, !compareWithModel else { return report }
         return library.applied(to: report)
@@ -98,7 +126,11 @@ struct AnalysisView: View {
             Button("Exporteer profiel…") { exportProfile() }
             Button("Opslaan als Mijn profiel") { model.savePersonal() }
                 .buttonStyle(.borderedProminent)
+                .disabled(model.isAnalysing)
+                .help("Voegt deze bewegingen toe aan je opgeslagen bewegingen en leert Mijn profiel opnieuw op alles samen")
         }
+
+        savedSummary
 
         ForEach(Array(report.notes.enumerated()), id: \.offset) { item in
             Label(dutch(item.element), systemImage: "info.circle")
@@ -278,14 +310,10 @@ struct AnalysisView: View {
     private func importFile() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.commaSeparatedText, .json]
-        panel.allowsMultipleSelection = false
-        panel.message = "Kies een geëxporteerde opname (.json) of een CSV van `humanmouse record` (t,x,y)"
-        if panel.runModal() == .OK, let url = panel.url {
-            if url.pathExtension.lowercased() == "json" {
-                model.importRecording(url)
-            } else {
-                model.importCSV(url)
-            }
+        panel.allowsMultipleSelection = true
+        panel.message = "Kies een of meer opnames (.json uit de app, of CSV van `humanmouse record`). Meerdere worden samen geanalyseerd."
+        if panel.runModal() == .OK {
+            model.importFiles(panel.urls)
         }
     }
 
