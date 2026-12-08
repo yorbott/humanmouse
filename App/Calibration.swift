@@ -212,6 +212,8 @@ struct CalibrationView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var cal: CalibrationModel
     @State private var showCoverage = false
+    /// The window frame before "Groot venster", to go back to.
+    @State private var frameBeforeEnlarging: NSRect?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -252,11 +254,32 @@ struct CalibrationView: View {
         .navigationSubtitle("Klik de stippen zoals je normaal zou doen")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: { NSApp.keyWindow?.toggleFullScreen(nil) }) {
-                    Label("Volledig scherm", systemImage: "arrow.up.left.and.arrow.down.right")
+                Button(action: toggleLargeWindow) {
+                    Label(frameBeforeEnlarging == nil ? "Groot venster" : "Normaal venster",
+                          systemImage: frameBeforeEnlarging == nil ? "arrow.up.left.and.arrow.down.right"
+                                                                   : "arrow.down.right.and.arrow.up.left")
                 }
-                .help("Volledig scherm: de afstanden lijken dan het meest op je echte gebruik")
+                .help(frameBeforeEnlarging == nil
+                      ? "Maak het venster zo groot als het scherm: de afstanden lijken dan het meest op je echte gebruik"
+                      : "Terug naar de vorige venstergrootte")
             }
+        }
+    }
+
+    /// Fills the screen without the separate full-screen space (which hides the toolbar and
+    /// the controls on macOS 12), and back.
+    private func toggleLargeWindow() {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        if window.styleMask.contains(.fullScreen) {
+            window.toggleFullScreen(nil)
+            return
+        }
+        if let previous = frameBeforeEnlarging {
+            window.setFrame(previous, display: true, animate: true)
+            frameBeforeEnlarging = nil
+        } else if let screen = window.screen ?? NSScreen.main {
+            frameBeforeEnlarging = window.frame
+            window.setFrame(screen.visibleFrame, display: true, animate: true)
         }
     }
 
@@ -365,7 +388,7 @@ struct CalibrationView: View {
             }
         default:
             EmptyState(symbol: "scope", title: "Klik de blauwe stippen",
-                       message: "Zo snel en nauwkeurig als je normaal zou doen. Het duurt ongeveer \(max(1, cal.total / 40)) \(cal.total / 40 > 1 ? "minuten" : "minuut"); maak het venster groot of gebruik volledig scherm, dan lijken de afstanden op je echte gebruik.") {
+                       message: "Zo snel en nauwkeurig als je normaal zou doen. Het duurt ongeveer \(max(1, cal.total / 40)) \(cal.total / 40 > 1 ? "minuten" : "minuut"); maak het venster groot (knop rechtsboven), dan lijken de afstanden op je echte gebruik.") {
                 Button(action: { cal.start() }) {
                     Text("Start kalibratie").frame(minWidth: 120)
                 }
