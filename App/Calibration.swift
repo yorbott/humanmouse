@@ -245,6 +245,9 @@ struct CalibrationView: View {
 
             StatusBar()
         }
+        .onChange(of: cal.isRunning) { running in
+            if running { showCoverage = false }
+        }
         .navigationTitle("Kalibreren")
         .navigationSubtitle("Klik de stippen zoals je normaal zou doen")
         .toolbar {
@@ -299,10 +302,11 @@ struct CalibrationView: View {
                         .help("Zet de doelen vooral op afstanden en in richtingen waarvan je nog weinig bewaarde bewegingen hebt")
                     if cal.coverage.total > 0 {
                         Button(action: { withAnimation(.easeInOut(duration: 0.2)) { showCoverage.toggle() } }) {
-                            Label("Dekking", systemImage: showCoverage ? "chevron.up" : "square.grid.3x3")
+                            Label(showCoverage ? "Verberg dekking" : "Toon dekking",
+                                  systemImage: showCoverage ? "chevron.up.circle.fill" : "square.grid.3x3")
                         }
                         .buttonStyle(.borderless)
-                        .help("Hoeveel bewaarde bewegingen je per afstand en richting hebt")
+                        .help(showCoverage ? "Verberg het overzicht" : "Hoeveel bewaarde bewegingen je per afstand en richting hebt")
                     }
                     Spacer()
                 }
@@ -314,6 +318,15 @@ struct CalibrationView: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button(action: { withAnimation(.easeInOut(duration: 0.2)) { showCoverage = false } }) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.title3)
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .keyboardShortcut(.cancelAction)
+                        .help("Sluit (Esc)")
                     }
                     .padding(12)
                     .card()
