@@ -22,7 +22,7 @@ INSTALL_BINARY = cp .build/app/HumanMouse $(APP)/Contents/MacOS/HumanMouse.new &
 	mv -f $(APP)/Contents/MacOS/HumanMouse.new $(APP)/Contents/MacOS/HumanMouse
 REFRESH_ICON = touch $(APP); if [ -x $(LSREGISTER) ]; then $(LSREGISTER) -f $(APP); fi
 
-.PHONY: build build-swiftc universal app app-universal update icon reset-permission test install clean demo-svg
+.PHONY: build build-swiftc universal app app-universal update install-app icon reset-permission test install clean demo-svg
 
 # Native build for the machine you are on (Intel or Apple Silicon).
 build:
@@ -62,6 +62,15 @@ app:
 update:
 	git pull --ff-only
 	$(MAKE) app
+
+# Puts the app in /Applications (Launchpad, Spotlight, Dock). Updates from the app keep
+# that copy up to date. A running copy is quit first and opened again afterwards.
+install-app: app
+	@if pgrep -xq HumanMouse; then osascript -e 'quit app "HumanMouse"'; sleep 1; fi
+	ditto $(APP) /Applications/HumanMouse.app
+	@if [ -x $(LSREGISTER) ]; then $(LSREGISTER) -f /Applications/HumanMouse.app; fi
+	open /Applications/HumanMouse.app
+	@echo "installed: /Applications/HumanMouse.app"
 
 # The app as one binary for Intel and Apple Silicon.
 app-universal:

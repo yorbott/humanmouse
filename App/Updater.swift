@@ -107,9 +107,31 @@ final class Updater: ObservableObject {
                 return
             }
             DispatchQueue.main.async { self?.state = .updating(step: "Herstarten…") }
-            let app = dir.appendingPathComponent("dist/HumanMouse.app").path
-            Updater.relaunch(app: FileManager.default.fileExists(atPath: app) ? app : Bundle.main.bundlePath)
+            let built = dir.appendingPathComponent("dist/HumanMouse.app").standardizedFileURL
+            let running = Bundle.main.bundleURL.standardizedFileURL
+            if running.path != built.path {
+                // Running from elsewhere (e.g. /Programma's): put the new build there too.
+                DispatchQueue.main.async { self?.state = .updating(step: "Installeren in \(running.deletingLastPathComponent().lastPathComponent)…") }
+                do {
+                    try Updater.install(built, over: running)
+                } catch {
+                    self?.finish(.failed("Installeren mislukt: \(error.localizedDescription)"))
+                    return
+                }
+            }
+            DispatchQueue.main.async { self?.state = .updating(step: "Herstarten…") }
+            Updater.relaunch(app: running.path)
         }
+    }
+
+    /// Replaces the app at `target` with a copy of `source` in one swap, so there is never
+    /// a half-copied app. The running process keeps its own files until it quits.
+    private static func install(_ source: URL, over target: URL) throws {
+        let fm = FileManager.default
+        let staging = target.deletingLastPathComponent().appendingPathComponent(".HumanMouse-update.app")
+        if fm.fileExists(atPath: staging.path) { try fm.removeItem(at: staging) }
+        try fm.copyItem(at: source, to: staging)
+        _ = try fm.replaceItemAt(target, withItemAt: staging)
     }
 
     private func finish(_ state: State) {

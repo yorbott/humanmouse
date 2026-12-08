@@ -112,6 +112,14 @@ Elke keer dat je de app opnieuw bouwt, moet je de Toegankelijkheid-toestemming o
 Zie je in het Dock een leeg icoon? macOS bewaart iconen in een cache. `make app` vernieuwt die nu zelf. Helpt dat niet, herstart dan het Dock met `killall Dock`.
 
 
+### In je Apps-map en het Dock
+
+```bash
+make install-app
+```
+
+Dit bouwt de app, zet hem in */Programma's* (Applications) en opent hem. Daarna vind je HumanMouse in Launchpad en via Spotlight (⌘ spatie). Om hem in het Dock te houden: klik met de rechtermuisknop op het icoon in het Dock › *Opties* › *Bewaar in Dock*. Updates via de app werken die kopie ook bij.
+
 ### Bijwerken vanuit de app
 
 Na één keer `make app` weet de app uit welke map hij gebouwd is. Hij kijkt dan zelf af en toe of er een nieuwe versie is. Is die er, dan verschijnt *Update beschikbaar* in de zijbalk en in het menubalkpaneel. *Werk bij en herstart* doet `git pull` en `make app` in die map en start de nieuwe versie. Handmatig controleren kan via *HumanMouse › Zoek naar updates…*. Zonder app kan het ook met `make update`.
