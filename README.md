@@ -109,6 +109,23 @@ De app heeft drie onderdelen:
 
 Elke keer dat je de app opnieuw bouwt, moet je de Toegankelijkheid-toestemming opnieuw aanzetten. De app is namelijk niet officieel ondertekend, dus macOS ziet een nieuwe build als een ander programma.
 
+### Toestemming na een nieuwe build
+
+Zonder vast certificaat ziet macOS elke nieuwe build als een ander programma. De oude regel in Toegankelijkheid werkt dan niet meer, en er verschijnt geen nieuwe. Reset de toestemming:
+
+```bash
+make reset-permission
+```
+
+Open daarna de app en geef opnieuw toestemming.
+
+**Eenmalig, zodat dit niet meer nodig is:**
+1. Open Sleutelhangertoegang en kies Sleutelhangertoegang → Certificaatassistent → Maak een certificaat aan.
+2. Vul als naam `HumanMouse Development` in, kies als identiteitstype *Zelfondertekende basis* en als certificaattype *Codesignering*.
+3. Maak het certificaat aan.
+
+`make app` gebruikt het daarna automatisch, en de toestemming blijft bewaard bij nieuwe builds.
+
 ### Menubalk en automatisch bewegen
 
 Rechtsboven in de menubalk, naast het Bedieningspaneel, staat een HumanMouse-icoon. Daar kun je een demo starten of stoppen, automatisch bewegen aan- of uitzetten, de wachttijd instellen, een profiel kiezen en het venster weer openen. Dat werkt ook als het venster dicht is.

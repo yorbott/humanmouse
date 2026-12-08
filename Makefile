@@ -2,9 +2,14 @@ PREFIX ?= /usr/local
 ARCH ?= $(shell uname -m)
 APP := dist/HumanMouse.app
 APP_SOURCES := Sources/HumanMotion/*.swift App/*.swift
+# Signing identity. With a self-signed certificate named "HumanMouse Development" in your
+# keychain, the app keeps the same identity across rebuilds and macOS keeps its
+# Accessibility permission. Without it, an ad-hoc signature ("-") is used, which changes
+# with every build.
+SIGN_ID ?= $(shell security find-identity -v -p codesigning 2>/dev/null | grep -q '"HumanMouse Development"' && echo "HumanMouse Development" || echo "-")
 UNIVERSAL := .build/apple/Products/Release/humanmouse
 
-.PHONY: build build-swiftc universal app app-universal icon test install clean demo-svg
+.PHONY: build build-swiftc universal app app-universal icon reset-permission test install clean demo-svg
 
 # Native build for the machine you are on (Intel or Apple Silicon).
 build:
@@ -33,7 +38,8 @@ app:
 	mkdir -p $(APP)/Contents/Resources
 	cp App/Info.plist $(APP)/Contents/Info.plist
 	cp App/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
-	codesign --force --sign - $(APP)
+	codesign --force --sign "$(SIGN_ID)" $(APP)
+	@echo "signed with: $(SIGN_ID)"
 	@echo "app: $(APP)  (open with: open $(APP))"
 
 # The app as one binary for Intel and Apple Silicon.
@@ -45,12 +51,17 @@ app-universal:
 	mkdir -p $(APP)/Contents/Resources
 	cp App/Info.plist $(APP)/Contents/Info.plist
 	cp App/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
-	codesign --force --sign - $(APP)
+	codesign --force --sign "$(SIGN_ID)" $(APP)
+	@echo "signed with: $(SIGN_ID)"
 	@lipo -info $(APP)/Contents/MacOS/HumanMouse
 
 # Regenerates App/AppIcon.icns and docs/icon.png (needs Python with Pillow).
 icon:
 	python3 scripts/make_icon.py
+
+# Forgets the Accessibility permission of the app, so it can be granted afresh.
+reset-permission:
+	tccutil reset Accessibility com.github.yorbott.humanmouse
 
 test:
 	swift test
