@@ -76,7 +76,7 @@ final class LearningTests: XCTestCase {
 
     func testAccelerationMakesSpeedProfilePeakier() {
         func peakToMean(_ gamma: Double) -> Double {
-            let sub = Submovement(start: 0, duration: 1, displacement: Vec2(500, 0), curvature: 0, skew: 0.9, acceleration: gamma)
+            let sub = Submovement(start: 0, duration: 1, displacement: Vec2(500, 0), curvature: 0, skew: 1.0, acceleration: gamma)
             var peak = 0.0
             var t = 0.001
             while t < 1 {
