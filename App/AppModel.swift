@@ -99,6 +99,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var reportSource = ""
     /// The movements behind the current report, for "Exporteer opname…".
     @Published private(set) var lastTrials: [Trial] = []
+    /// Click and scroll counts belonging to the last analysis, if it had any.
+    @Published private(set) var lastHabits: InputHabits?
+    /// Whether lastTrials/lastHabits are the saved movements themselves.
+    private var lastIsSaved = false
     @Published var freeSeconds: Double = 60
 
     // Idle mode
@@ -404,7 +408,7 @@ final class AppModel: ObservableObject {
 
     func startFreeRecording() {
         guard !isRecording else { return }
-        let recorder = MouseRecorder()
+        let recorder = MouseRecorder(recordsInput: true)
         recorder.begin()
         freeRecorder = recorder
         freeStarted = Date()
@@ -430,8 +434,10 @@ final class AppModel: ObservableObject {
         isRecording = false
         let seconds = Int(Date().timeIntervalSince(freeStarted))
         let samples = recorder.samples
+        let events = recorder.inputEvents
         analyse(source: "Vrije opname (\(seconds) s)") {
-            MovementSegmenter.trials(from: samples)
+            let trials = MovementSegmenter.trials(from: samples)
+            return (trials, InputHabits.learn(events: events, movements: trials.count))
         }
     }
 
@@ -441,28 +447,38 @@ final class AppModel: ObservableObject {
         guard !urls.isEmpty else { return }
         let source = urls.count == 1 ? "Bestand \(urls[0].lastPathComponent)" : "\(urls.count) bestanden samen"
         analyse(source: source) {
-            urls.flatMap { url -> [Trial] in
+            var trials: [Trial] = []
+            var habits: InputHabits?
+            for url in urls {
                 if url.pathExtension.lowercased() == "json" {
-                    return (try? TrialRecording.load(from: url).trials) ?? []
+                    let recording = try? TrialRecording.load(from: url)
+                    trials += recording?.trials ?? []
+                    habits = InputHabits.merge(habits, recording?.habits)
+                } else {
+                    let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                    trials += MovementSegmenter.trials(from: TrajectoryCSV.decode(text))
                 }
-                let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-                return MovementSegmenter.trials(from: TrajectoryCSV.decode(text))
             }
+            return (trials, habits)
         }
     }
 
-    private func analyse(source: String, trials makeTrials: @escaping () -> [Trial]) {
+    private func analyse(source: String, trials makeTrials: @escaping () -> ([Trial], InputHabits?)) {
         isAnalysing = true
         status = "Analyseren…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let trials = makeTrials()
-            let result = Result { try ProfileFitter.fit(trials) }
+            let (trials, habits) = makeTrials()
+            let result = Result { () -> FitReport in
+                var report = try ProfileFitter.fit(trials)
+                habits?.apply(to: &report.profile)
+                return report
+            }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isAnalysing = false
                 switch result {
                 case .success(let report):
-                    self.setReport(report, source: source, trials: trials)
+                    self.setReport(report, source: source, trials: trials, habits: habits)
                 case .failure(let error):
                     if case let FitError.notEnoughData(usable, needed) = error {
                         self.status = "Te weinig bruikbare bewegingen (\(usable), minimaal \(needed)). Neem langer op en beweeg tussen verschillende punten."
@@ -474,10 +490,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func setReport(_ report: FitReport, source: String, trials: [Trial]) {
+    func setReport(_ report: FitReport, source: String, trials: [Trial], habits: InputHabits? = nil, saved: Bool = false) {
         self.report = report
         reportSource = source
         lastTrials = trials
+        lastHabits = habits
+        lastIsSaved = saved
         status = "Analyse klaar: \(report.measured.trials) bewegingen"
         section = .analyse
     }
@@ -487,26 +505,31 @@ final class AppModel: ObservableObject {
     func savePersonal() {
         guard report != nil, !isAnalysing else { return }
         let newTrials = lastTrials
+        let newHabits = lastIsSaved ? nil : lastHabits
         let fallback = report
         isAnalysing = true
         status = "Samenvoegen met je opgeslagen bewegingen en opnieuw leren…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { () -> (FitReport, [Trial]) in
-                let all = try ProfileStore.addToPersonalRecording(newTrials, source: "Alle opgeslagen bewegingen").trials
-                let report = (try? ProfileFitter.fit(all)) ?? fallback!
+            let result = Result { () -> (FitReport, TrialRecording) in
+                let recording = try ProfileStore.addToPersonalRecording(newTrials, habits: newHabits,
+                                                                        source: "Alle opgeslagen bewegingen")
+                var report = (try? ProfileFitter.fit(recording.trials)) ?? fallback!
+                recording.habits?.apply(to: &report.profile)
                 try ProfileStore.savePersonal(report.profile)
-                return (report, all)
+                return (report, recording)
             }
             let library = ProfileStore.loadPersonalLibrary()
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isAnalysing = false
                 switch result {
-                case let .success((report, all)):
+                case let .success((report, recording)):
+                    let all = recording.trials
                     self.personal = report.profile
                     self.personalLibrary = library
                     self.savedMovementCount = all.count
-                    self.setReport(report, source: "Mijn profiel: \(all.count) opgeslagen bewegingen samen", trials: all)
+                    self.setReport(report, source: "Mijn profiel: \(all.count) opgeslagen bewegingen samen", trials: all,
+                                   habits: recording.habits, saved: true)
                     self.choice = .mine
                     self.status = "Opgeslagen. Mijn profiel is opnieuw geleerd op al je \(all.count) opgeslagen bewegingen."
                     self.regeneratePreview()
@@ -532,7 +555,7 @@ final class AppModel: ObservableObject {
     func exportRecording(to url: URL) {
         guard !lastTrials.isEmpty else { return }
         do {
-            try TrialRecording(source: reportSource, trials: lastTrials).save(to: url)
+            try TrialRecording(source: reportSource, trials: lastTrials, habits: lastHabits).save(to: url)
             status = "Opname (\(lastTrials.count) bewegingen) geëxporteerd naar \(url.lastPathComponent)"
         } catch {
             status = "Exporteren mislukt: \(error.localizedDescription)"

@@ -128,6 +128,11 @@ struct AnalysisView: View {
                 Text("\(report.measured.trials) bruikbare bewegingen")
                     .font(.caption)
                     .foregroundColor(.secondary)
+                if let habits = model.lastHabits {
+                    Label(habits.summary, systemImage: "computermouse")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
             }
             Spacer()
             Button("Exporteer opname…") { exportRecording() }

@@ -439,8 +439,23 @@ public final class MouseRecorder {
     private var thread: Thread?
     private var running = false
     private let start = DispatchTime.now().uptimeNanoseconds
+    private let recordsInput: Bool
+    private var events: [InputEvent] = []
+    private var tap: CFMachPort?
+    private var tapRunLoop: CFRunLoop?
 
-    public init() {}
+    /// With `recordsInput`, clicks and wheel notches are recorded too (listen only: nothing
+    /// is changed or blocked), to learn how you click and scroll.
+    public init(recordsInput: Bool = false) {
+        self.recordsInput = recordsInput
+    }
+
+    /// Button and wheel events seen so far (only with `recordsInput`).
+    public var inputEvents: [InputEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        return events
+    }
 
     /// Seconds since this recorder was created (the clock of all samples).
     public var now: Double {
@@ -456,11 +471,82 @@ public final class MouseRecorder {
         t.qualityOfService = .userInteractive
         thread = t
         t.start()
+        if recordsInput {
+            let tapThread = Thread { [weak self] in self?.tapLoop() }
+            tapThread.qualityOfService = .userInteractive
+            tapThread.start()
+        }
     }
 
     public func stop() {
         lock.lock()
         running = false
+        let runLoop = tapRunLoop
+        tapRunLoop = nil
+        lock.unlock()
+        if let runLoop = runLoop { CFRunLoopStop(runLoop) }
+    }
+
+    private func tapLoop() {
+        let types: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                                    .otherMouseDown, .otherMouseUp, .scrollWheel]
+        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                                          eventsOfInterest: mask, callback: { _, type, event, refcon in
+            if let refcon = refcon {
+                Unmanaged<MouseRecorder>.fromOpaque(refcon).takeUnretainedValue().handle(type, event)
+            }
+            return Unmanaged.passUnretained(event)
+        }, userInfo: refcon) else { return }
+        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        let runLoop = CFRunLoopGetCurrent()
+        CFRunLoopAddSource(runLoop, source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        lock.lock()
+        let keepGoing = running
+        if keepGoing {
+            self.tap = tap
+            tapRunLoop = runLoop
+        }
+        lock.unlock()
+        if keepGoing { CFRunLoopRun() }
+        CGEvent.tapEnable(tap: tap, enable: false)
+        CFRunLoopRemoveSource(runLoop, source, .commonModes)
+        CFMachPortInvalidate(tap)
+        lock.lock()
+        self.tap = nil
+        lock.unlock()
+    }
+
+    fileprivate func handle(_ type: CGEventType, _ event: CGEvent) {
+        let t = now
+        let e: InputEvent
+        switch type {
+        case .leftMouseDown: e = InputEvent(t: t, kind: .down, button: 0)
+        case .leftMouseUp: e = InputEvent(t: t, kind: .up, button: 0)
+        case .rightMouseDown: e = InputEvent(t: t, kind: .down, button: 1)
+        case .rightMouseUp: e = InputEvent(t: t, kind: .up, button: 1)
+        case .otherMouseDown, .otherMouseUp:
+            let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
+            e = InputEvent(t: t, kind: type == .otherMouseDown ? .down : .up, button: button)
+        case .scrollWheel:
+            // Only a notched wheel: trackpad and Magic Mouse scrolling is continuous.
+            guard event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0 else { return }
+            let delta = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+            guard delta != 0 else { return }
+            e = InputEvent(t: t, kind: .scroll, lines: delta > 0 ? 1 : -1)
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            lock.lock()
+            let tap = self.tap
+            lock.unlock()
+            if let tap = tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return
+        default:
+            return
+        }
+        lock.lock()
+        events.append(e)
         lock.unlock()
     }
 
@@ -478,6 +564,7 @@ public final class MouseRecorder {
     public func reset() {
         lock.lock()
         storage.removeAll()
+        events.removeAll()
         lock.unlock()
     }
 

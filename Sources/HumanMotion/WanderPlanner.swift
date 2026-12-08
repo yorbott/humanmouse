@@ -152,19 +152,20 @@ public final class WanderPlanner {
         let target = chooseTarget(from: cursor, session)
         let w = width(session)
 
-        if options.middleDrag && session.uniform(0...1) < 0.08 {
+        let habits = session.profile
+        if options.middleDrag && session.uniform(0...1) < habits.wanderMiddleChance {
             actions.append(.middleDrag(to: target, width: w))
             return actions
         }
         actions.append(.move(to: target, width: w))
 
-        if options.clicks && isSafeToClick(target) && session.uniform(0...1) < 0.35 {
-            let button: WanderButton = session.uniform(0...1) < 0.12 ? .right : .left
+        if options.clicks && isSafeToClick(target) && session.uniform(0...1) < habits.wanderClickChance {
+            let button: WanderButton = session.uniform(0...1) < habits.wanderRightShare ? .right : .left
             actions.append(.pause(session.preClickDwell()))
             actions.append(.click(button))
             if button == .right { openMenuAt = target }
         }
-        if options.scroll && openMenuAt == nil && session.uniform(0...1) < 0.12 {
+        if options.scroll && openMenuAt == nil && session.uniform(0...1) < habits.wanderScrollChance {
             actions.append(.pause(session.uniform(0.15...0.6)))
             actions.append(.scroll(scrollBurst(session)))
         }
@@ -240,20 +241,21 @@ public final class WanderPlanner {
     /// A flick of the wheel: a few notches that speed up and slow down, mostly downwards,
     /// sometimes a second flick or a small correction back.
     private func scrollBurst(_ session: MotionSession) -> [ScrollTick] {
+        let p = session.profile
         var ticks: [ScrollTick] = []
-        let direction = session.uniform(0...1) < 0.65 ? -1 : 1
-        let flicks = session.uniform(0...1) < 0.3 ? 2 : 1
+        let direction = session.uniform(0...1) < p.scrollDownShare ? -1 : 1
+        let flicks = session.uniform(0...1) < p.scrollSecondFlick ? 2 : 1
         for flick in 0..<flicks {
-            let n = Int(session.uniform(2...10).rounded())
+            let n = min(max(Int(session.logNormal(median: p.scrollTicksPerFlick, sigma: 0.45).rounded()), 1), 25)
             for i in 0..<n {
                 // Gaps shorten towards the middle of the flick and lengthen at the end.
                 let phase = Double(i) / Double(max(n - 1, 1))
-                let gap = 0.035 + 0.06 * abs(phase - 0.4) + session.uniform(0...0.02)
+                let gap = min(p.scrollTickGap * (0.7 + 1.2 * abs(phase - 0.4)) * session.uniform(0.85...1.25), 0.5)
                 let first = i == 0 && flick > 0
                 ticks.append(ScrollTick(delay: first ? session.uniform(0.3...0.8) : gap, lines: direction))
             }
         }
-        if session.uniform(0...1) < 0.15 {
+        if session.uniform(0...1) < p.scrollBack {
             ticks.append(ScrollTick(delay: session.uniform(0.25...0.6), lines: -direction))
         }
         return ticks

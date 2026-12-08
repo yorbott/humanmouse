@@ -9,9 +9,10 @@ final class WanderTests: XCTestCase {
                             CGRect(x: 1440, y: 0, width: 2560, height: 1440)]
 
     private func run(_ options: WanderOptions, style: WanderPlanner.Style = .idle, steps: Int = 600,
-                     seed: UInt64 = 1) -> (planner: WanderPlanner, actions: [(cursor: Vec2, action: WanderAction)]) {
+                     seed: UInt64 = 1, profile: HumanProfile = .standard)
+        -> (planner: WanderPlanner, actions: [(cursor: Vec2, action: WanderAction)]) {
         let planner = WanderPlanner(displays: displays, options: options, style: style)
-        let session = MotionSession(profile: .standard, seed: seed)
+        let session = MotionSession(profile: profile, seed: seed)
         var cursor = Vec2(700, 450)
         var log: [(cursor: Vec2, action: WanderAction)] = []
         for _ in 0..<steps {
@@ -111,6 +112,84 @@ final class WanderTests: XCTestCase {
             XCTAssertFalse(burst.isEmpty)
             XCTAssertTrue(burst.allSatisfy { abs($0.lines) == 1 && $0.delay > 0 && $0.delay < 1 })
         }
+    }
+
+    // MARK: Learned click and scroll habits
+
+    func testHabitsAreCountedFromEvents() {
+        var events: [InputEvent] = []
+        var t = 0.0
+        // 10 left clicks and 2 right clicks.
+        for i in 0..<12 {
+            events.append(InputEvent(t: t, kind: .down, button: i < 10 ? 0 : 1))
+            events.append(InputEvent(t: t + 0.09, kind: .up, button: i < 10 ? 0 : 1))
+            t += 3
+        }
+        // 4 bursts: each 3 notches down 0.04 s apart; the second also has a second flick
+        // and the third ends with one notch back.
+        for b in 0..<4 {
+            t += 10
+            for _ in 0..<3 { events.append(InputEvent(t: t, kind: .scroll, lines: -1)); t += 0.04 }
+            if b == 1 {
+                t += 0.6
+                for _ in 0..<3 { events.append(InputEvent(t: t, kind: .scroll, lines: -1)); t += 0.04 }
+            }
+            if b == 2 { t += 0.5; events.append(InputEvent(t: t, kind: .scroll, lines: 1)) }
+        }
+        let habits = InputHabits.learn(events: events, movements: 40)
+        XCTAssertEqual(habits.leftClicks, 10)
+        XCTAssertEqual(habits.rightClicks, 2)
+        XCTAssertEqual(habits.bursts, 4)
+        XCTAssertEqual(habits.flicks, 6)
+        XCTAssertEqual(habits.secondFlickBursts, 1)
+        XCTAssertEqual(habits.backBursts, 1)
+        XCTAssertEqual(habits.tickGapSum / Double(habits.tickGaps), 0.04, accuracy: 0.001)
+
+        var profile = HumanProfile.standard
+        habits.apply(to: &profile)
+        XCTAssertEqual(profile.wanderClickChance, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(profile.wanderRightShare, 2.0 / 12, accuracy: 1e-9)
+        XCTAssertEqual(profile.wanderScrollChance, 0.1, accuracy: 1e-9)
+        XCTAssertEqual(profile.scrollDownShare, 5.0 / 6, accuracy: 1e-9)
+        XCTAssertEqual(profile.scrollTickGap, 0.04, accuracy: 0.001)
+
+        // Counts add up over recordings; too little data changes nothing.
+        XCTAssertEqual((habits + habits).leftClicks, 20)
+        var untouched = HumanProfile.standard
+        InputHabits.learn(events: Array(events.prefix(4)), movements: 5).apply(to: &untouched)
+        XCTAssertEqual(untouched, .standard)
+    }
+
+    func testPlannerFollowsLearnedHabits() {
+        var never = HumanProfile.standard
+        never.wanderClickChance = 0
+        let quiet = run(WanderOptions(clicks: true), profile: never).actions
+        XCTAssertFalse(quiet.contains { if case .click = $0.action { return true } else { return false } })
+
+        var upward = HumanProfile.standard
+        upward.wanderScrollChance = 0.5
+        upward.scrollDownShare = 0
+        upward.scrollBack = 0
+        upward.scrollTicksPerFlick = 3
+        let log = run(WanderOptions(scroll: true), profile: upward).actions
+        let bursts = log.compactMap { item -> [ScrollTick]? in
+            if case let .scroll(t) = item.action { return t } else { return nil }
+        }
+        XCTAssertGreaterThan(bursts.count, 150)
+        XCTAssertTrue(bursts.allSatisfy { $0.allSatisfy { $0.lines == 1 } }, "only upwards")
+        XCTAssertLessThan(Stats.median(bursts.map { Double($0.count) }) ?? 99, 6)
+    }
+
+    func testOlderRecordingsWithoutHabitsStillLoad() throws {
+        let json = """
+        {"format":"humanmouse-recording","version":1,"created":"2026-01-01T00:00:00Z","source":"oud","trials":[]}
+        """
+        let recording = try TrialRecording.decode(Data(json.utf8))
+        XCTAssertNil(recording.habits)
+        var habits = InputHabits()
+        habits.leftClicks = 3
+        let back = try TrialRecording.decode(TrialRecording(source: "nieuw", trials: [], habits: habits).encoded())
+        XCTAssertEqual(back.habits, habits)
     }
 
     // MARK: Library coverage

@@ -136,12 +136,15 @@ func runLearn(_ args: Arguments) throws {
     }
     let width = try args.double("width") ?? 24
     var trials: [Trial] = []
+    var habits: InputHabits?
     for path in args.positional {
         let found: [Trial]
         if path.lowercased().hasSuffix(".json") {
             // A recording exported from the app (calibration keeps the real targets and sizes).
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-            found = try TrialRecording.load(from: url).trials
+            let recording = try TrialRecording.load(from: url)
+            found = recording.trials
+            habits = InputHabits.merge(habits, recording.habits)
         } else {
             found = MovementSegmenter.trials(from: TrajectoryCSV.decode(try readFile(path)), assumedWidth: width)
         }
@@ -149,7 +152,11 @@ func runLearn(_ args: Arguments) throws {
         trials += found
     }
     print("fitting a profile to \(trials.count) movements...")
-    let report = try ProfileFitter.fit(trials)
+    var report = try ProfileFitter.fit(trials)
+    if let habits = habits {
+        habits.apply(to: &report.profile)
+        print("clicks and scrolling: \(habits.summary)")
+    }
     print(LearnReportFormatter.table(report.library?.applied(to: report) ?? report))
     for note in report.notes { print("note: \(note)") }
     if let out = args.options["out"] {
@@ -157,7 +164,7 @@ func runLearn(_ args: Arguments) throws {
         print("wrote \(out)  (use with --profile-file \(out))")
     } else {
         try ProfileStore.savePersonal(report.profile)
-        try ProfileStore.addToPersonalRecording(trials, source: args.positional.joined(separator: ", "))
+        try ProfileStore.addToPersonalRecording(trials, habits: habits, source: args.positional.joined(separator: ", "))
         print("saved as your personal profile: \(ProfileStore.personalProfileURL.path)  (use with --profile mine)")
     }
 }

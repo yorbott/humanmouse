@@ -99,6 +99,27 @@ public struct HumanProfile: Sendable, Codable, Equatable {
     /// Dragging with a button held is slower and more careful.
     public var dragSpeedFactor: Double = 0.8
 
+    // MARK: Habits while wandering (learned from a free recording, see InputHabits)
+
+    /// Chance of a click after a move (with clicks enabled).
+    public var wanderClickChance: Double = 0.35
+    /// Share of those clicks that are right-clicks.
+    public var wanderRightShare: Double = 0.12
+    /// Chance of a drag with the middle button instead of a plain move (when enabled).
+    public var wanderMiddleChance: Double = 0.08
+    /// Chance of scrolling after a move (when enabled).
+    public var wanderScrollChance: Double = 0.12
+    /// Typical number of wheel notches in one flick.
+    public var scrollTicksPerFlick: Double = 6
+    /// Typical time between notches within a flick (s).
+    public var scrollTickGap: Double = 0.05
+    /// Share of flicks that scroll down (negative lines).
+    public var scrollDownShare: Double = 0.65
+    /// Chance that a scroll burst has a second flick in the same direction.
+    public var scrollSecondFlick: Double = 0.3
+    /// Chance that a burst ends with a small correction back.
+    public var scrollBack: Double = 0.15
+
     public init() {}
 
     /// Tolerant decoding: keys missing from older profile files keep their defaults,
@@ -146,6 +167,15 @@ public struct HumanProfile: Sendable, Codable, Equatable {
         try read(.doubleClickGapMedian, &doubleClickGapMedian)
         try read(.doubleClickGapSigma, &doubleClickGapSigma)
         try read(.dragSpeedFactor, &dragSpeedFactor)
+        try read(.wanderClickChance, &wanderClickChance)
+        try read(.wanderRightShare, &wanderRightShare)
+        try read(.wanderMiddleChance, &wanderMiddleChance)
+        try read(.wanderScrollChance, &wanderScrollChance)
+        try read(.scrollTicksPerFlick, &scrollTicksPerFlick)
+        try read(.scrollTickGap, &scrollTickGap)
+        try read(.scrollDownShare, &scrollDownShare)
+        try read(.scrollSecondFlick, &scrollSecondFlick)
+        try read(.scrollBack, &scrollBack)
     }
 
     // MARK: Presets
@@ -255,11 +285,15 @@ public enum ProfileStore {
     /// Adds movements to the saved ones (skipping any already saved) and keeps the most
     /// recent `limit`. Calibrating a few times therefore builds a richer library.
     @discardableResult
-    public static func addToPersonalRecording(_ trials: [Trial], source: String, limit: Int = 800) throws -> TrialRecording {
-        var all = (try? TrialRecording.load(from: personalRecordingURL))?.trials ?? []
+    @discardableResult
+    public static func addToPersonalRecording(_ trials: [Trial], habits: InputHabits? = nil, source: String,
+                                              limit: Int = 800) throws -> TrialRecording {
+        let saved = try? TrialRecording.load(from: personalRecordingURL)
+        var all = saved?.trials ?? []
         for trial in trials where !all.contains(trial) { all.append(trial) }
         if all.count > limit { all.removeFirst(all.count - limit) }
-        let recording = TrialRecording(source: source, trials: all)
+        let merged = InputHabits.merge(saved?.habits, habits)
+        let recording = TrialRecording(source: source, trials: all, habits: merged)
         try savePersonalRecording(recording)
         return recording
     }

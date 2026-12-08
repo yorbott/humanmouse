@@ -11,13 +11,16 @@ public struct TrialRecording: Codable, Sendable {
     /// Where the movements came from, e.g. "Kalibratie (40 bewegingen)".
     public var source: String
     public var trials: [Trial]
+    /// Click and scroll habits counted during free recordings (absent in older files).
+    public var habits: InputHabits?
 
-    public init(source: String, trials: [Trial], created: Date = Date()) {
+    public init(source: String, trials: [Trial], habits: InputHabits? = nil, created: Date = Date()) {
         format = TrialRecording.formatName
         version = 1
         self.created = created
         self.source = source
         self.trials = trials
+        self.habits = habits
     }
 
     public func encoded() throws -> Data {
