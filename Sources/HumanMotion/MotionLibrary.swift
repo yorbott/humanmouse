@@ -106,6 +106,10 @@ public struct MotionLibrary: Sendable {
     /// Movement time ≈ a + b·ID, fitted on the templates.
     public private(set) var timingA: Double
     public private(set) var timingB: Double
+    /// Templates used most recently (last = newest). They are chosen less often for a while,
+    /// so the same recorded movement does not keep coming back.
+    public private(set) var recentlyUsed: [Int] = []
+    public static let recencyMemory = 12
 
     public init(trials: [Trial]) {
         templates = trials.enumerated().compactMap { MotionTemplate(trial: $0.element, source: $0.offset) }
@@ -128,8 +132,8 @@ public struct MotionLibrary: Sendable {
     }
 
     /// A path from `start` to `target`, or nil when no recorded movement is similar enough.
-    public func synthesize(from start: Vec2, to target: Vec2, width: Double, speedFactor: Double = 1,
-                           rng: inout HumanRNG) -> DensePath? {
+    public mutating func synthesize(from start: Vec2, to target: Vec2, width: Double, speedFactor: Double = 1,
+                                    rng: inout HumanRNG) -> DensePath? {
         let d = start.distance(to: target)
         guard d >= 8 else { return nil }
         let angle = (target - start).angle
@@ -141,11 +145,17 @@ public struct MotionLibrary: Sendable {
             guard ds <= 1.6 else { continue }  // at most about 1.9× longer or shorter
             let da = abs(remainder(angle - template.angle, 2 * Double.pi))
             let dw = abs(log(w / template.width)) / 1.5
-            scored.append((i, ds * ds + da * da + dw * dw))
+            var score = ds * ds + da * da + dw * dw
+            if let k = recentlyUsed.lastIndex(of: i) {
+                // The more recent, the bigger the penalty; it fades over recencyMemory uses.
+                let age = Double(recentlyUsed.count - 1 - k)
+                score += 3 * (1 - age / Double(MotionLibrary.recencyMemory))
+            }
+            scored.append((i, score))
         }
         guard !scored.isEmpty else { return nil }
         scored.sort { $0.score < $1.score }
-        var candidates = Array(scored.prefix(5))
+        var candidates = Array(scored.prefix(6))
 
         func pick() -> Int {
             let weights = candidates.map { exp(-$0.score) }
@@ -158,6 +168,8 @@ public struct MotionLibrary: Sendable {
         }
         let baseIndex = pick()
         let base = templates[candidates[baseIndex].index]
+        recentlyUsed.append(candidates[baseIndex].index)
+        if recentlyUsed.count > MotionLibrary.recencyMemory { recentlyUsed.removeFirst() }
         candidates.remove(at: baseIndex)
         let other: MotionTemplate? = candidates.isEmpty ? nil : templates[candidates[pick()].index]
 

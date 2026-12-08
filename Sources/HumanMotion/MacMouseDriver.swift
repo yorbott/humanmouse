@@ -300,6 +300,43 @@ public enum UserActivity {
     }
 }
 
+/// Whether anyone can see the screen: not when it is locked, asleep or showing the
+/// screen saver. Idle mode waits then, instead of moving behind a locked screen.
+public final class ScreenWatch {
+    public static let shared = ScreenWatch()
+    private let lock = NSLock()
+    private var checkedAt: UInt64 = 0
+    private var cached = false
+    private var saver = false
+
+    /// Set from the screen saver's start/stop notifications (DistributedNotificationCenter).
+    public var screensaverRunning: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return saver }
+        set { lock.lock(); saver = newValue; checkedAt = 0; lock.unlock() }
+    }
+
+    /// Checked at most twice a second, so it is cheap to call on every sample.
+    public func screenUnavailable() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = DispatchTime.now().uptimeNanoseconds
+        if checkedAt == 0 || now - checkedAt > 500_000_000 {
+            checkedAt = now
+            cached = saver || ScreenWatch.lockedOrAsleep()
+        }
+        return cached
+    }
+
+    private static func lockedOrAsleep() -> Bool {
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return true }
+        if let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+           let locked = session["CGSSessionScreenIsLocked"] as? Bool, locked {
+            return true
+        }
+        return false
+    }
+}
+
 /// Wandering over all connected displays (idle mode and demo), with the optional
 /// behaviours of `WanderOptions`. Stops when the user touches the mouse or keyboard.
 public enum IdleWander {

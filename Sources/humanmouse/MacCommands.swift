@@ -74,9 +74,9 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
         print("idle mode: starts after \(Int(after)) s without mouse or keyboard input" + (options.clicks ? "" : ", never clicks") + ",")
         print("stops as soon as you use the mouse or keyboard. Ctrl-C to quit.")
         while true {
-            while UserActivity.secondsIdle() < after { sleep(2) }
+            while UserActivity.secondsIdle() < after || ScreenWatch.shared.screenUnavailable() { sleep(2) }
             print("no input for \(Int(after)) s: moving")
-            driver.shouldStop = { [weak driver] in driver?.userIsBack() ?? false }
+            driver.shouldStop = { [weak driver] in (driver?.userIsBack() ?? false) || ScreenWatch.shared.screenUnavailable() }
             do {
                 try IdleWander.run(driver: driver, session: session, options: options, style: .idle)
             } catch DriverError.userTookOver {

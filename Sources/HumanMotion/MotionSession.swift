@@ -94,12 +94,14 @@ public final class MotionSession {
     }
 
     private func generateMove(from cursor: Vec2, to target: Vec2, targetWidth: Double) -> [TrajectorySample] {
-        guard let library = library, library.isUsable else {
+        guard var library = library, library.isUsable else {
             return render(plan(from: cursor, to: target, targetWidth: targetWidth))
         }
         let start = cursor - noise.offset
-        if var path = library.synthesize(from: start, to: target, width: targetWidth,
-                                         speedFactor: profile.speedFactor, rng: &rng) {
+        let synthesized = library.synthesize(from: start, to: target, width: targetWidth,
+                                             speedFactor: profile.speedFactor, rng: &rng)
+        self.library = library  // keeps which recordings were used recently
+        if var path = synthesized {
             // A recorded movement already has your tremor and sensor steps: no extra noise.
             // If it lands outside the target, the hand corrects the last bit with feedback.
             if path.end.distance(to: target) > max(2, targetWidth * 0.55) {

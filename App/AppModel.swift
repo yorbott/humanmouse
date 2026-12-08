@@ -117,6 +117,13 @@ final class AppModel: ObservableObject {
     private var mainWindow: NSWindow?
 
     init() {
+        let center = DistributedNotificationCenter.default()
+        center.addObserver(forName: Notification.Name("com.apple.screensaver.didstart"), object: nil, queue: .main) { _ in
+            ScreenWatch.shared.screensaverRunning = true
+        }
+        center.addObserver(forName: Notification.Name("com.apple.screensaver.didstop"), object: nil, queue: .main) { _ in
+            ScreenWatch.shared.screensaverRunning = false
+        }
         updateIdleWatcher()
     }
     private var freeRecorder: MouseRecorder?
@@ -247,7 +254,9 @@ final class AppModel: ObservableObject {
             driver.guardEnabled = guardOn
             if idle {
                 // Typing, or a click or scroll that is not our own, also means the user is back.
-                driver.shouldStop = { [weak driver] in flag.value || (driver?.userIsBack() ?? false) }
+                driver.shouldStop = { [weak driver] in
+                    flag.value || (driver?.userIsBack() ?? false) || ScreenWatch.shared.screenUnavailable()
+                }
             } else {
                 driver.shouldStop = { flag.value }
             }
@@ -309,6 +318,8 @@ final class AppModel: ObservableObject {
 
     private func checkIdle() {
         guard idleEnabled, !isRunning, !isRecording, !isCalibrating() else { return }
+        // Nobody sees a locked, sleeping or screen-saver screen: wait until it is back.
+        guard !ScreenWatch.shared.screenUnavailable() else { return }
         guard UserActivity.secondsIdle() >= idleMinutes * 60 else { return }
         refreshTrust()
         guard trusted else { return }

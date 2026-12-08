@@ -95,7 +95,7 @@ final class OrganicMotionTests: XCTestCase {
     }
 
     func testLibrarySynthesisLandsOnTheTarget() throws {
-        let library = MotionLibrary(trials: trials(count: 40, seed: 6))
+        var library = MotionLibrary(trials: trials(count: 40, seed: 6))
         XCTAssertTrue(library.isUsable)
         var rng = HumanRNG(seed: 7)
         var landed = 0
@@ -214,5 +214,20 @@ final class OrganicMotionTests: XCTestCase {
         XCTAssertGreaterThan(paces.max()!, 1.6, "and sometimes quickly")
         // The range of the tempo itself stays the same.
         XCTAssertTrue(v.tempo > 0.6 && v.tempo < 1.5)
+    }
+
+    func testRecentlyUsedRecordingsAreAvoided() {
+        // Several recordings fit the same move equally well: they should take turns.
+        var library = MotionLibrary(trials: trials(count: 60, seed: 40))
+        var rng = HumanRNG(seed: 41)
+        var picks: [Int] = []
+        for _ in 0..<12 {
+            _ = library.synthesize(from: Vec2(200, 400), to: Vec2(900, 450), width: 30, rng: &rng)
+            picks.append(library.recentlyUsed.last!)
+        }
+        var repeatsInARow = 0
+        for i in 1..<picks.count where picks[i] == picks[i - 1] { repeatsInARow += 1 }
+        XCTAssertLessThanOrEqual(repeatsInARow, 1)
+        XCTAssertGreaterThanOrEqual(Set(picks).count, 4, "uses several recordings, not one")
     }
 }
