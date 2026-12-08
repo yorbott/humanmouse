@@ -58,6 +58,8 @@ public final class MacMouseDriver {
     }
     private var deltaRemainder = CGPoint.zero
     private var guardStrikes = 0
+    /// When this driver last clicked or scrolled itself, to tell its own clicks from the user's.
+    private var lastOwnButtonOrScroll: UInt64 = 0
     public var guardEnabled = true
     /// Polled before every event; return true to stop playback (throws DriverError.cancelled).
     public var shouldStop: (() -> Bool)? = nil
@@ -89,6 +91,15 @@ public final class MacMouseDriver {
 
     public static func mainDisplayBounds() -> CGRect {
         CGDisplayBounds(CGMainDisplayID())
+    }
+
+    /// The bounds of every active display (global points).
+    public static func displayBounds() -> [CGRect] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [mainDisplayBounds()] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [mainDisplayBounds()] }
+        return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
     }
 
     public static func desktopBounds() -> CGRect {
@@ -146,6 +157,40 @@ public final class MacMouseDriver {
         }
         try postButton(type, button, clickState: clickState)
         heldButton = nil
+    }
+
+    /// Turns the scroll wheel by `lines` notches (negative = down), at the cursor.
+    public func scroll(lines: Int) throws {
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1,
+                                  wheel1: Int32(lines), wheel2: 0, wheel3: 0) else {
+            throw DriverError.eventCreationFailed
+        }
+        event.location = lastPosted
+        lastOwnButtonOrScroll = DispatchTime.now().uptimeNanoseconds
+        event.post(tap: .cghidEventTap)
+    }
+
+    /// Plays scroll notches with their timing; stops like `play` when the user takes over.
+    public func play(scroll ticks: [ScrollTick]) throws {
+        for tick in ticks {
+            let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, tick.delay) * 1e9)
+            sleep(until: deadline)
+            if let stop = shouldStop, stop() { throw DriverError.cancelled }
+            try checkForUserInput()
+            try scroll(lines: tick.lines)
+        }
+    }
+
+    /// True when the user typed, or clicked or scrolled after this driver last did so itself.
+    public func userIsBack(within seconds: Double = 1) -> Bool {
+        if UserActivity.secondsSinceKeyboard() < seconds { return true }
+        let sinceInput = UserActivity.secondsSinceClickOrScroll()
+        guard sinceInput < seconds else { return false }
+        guard lastOwnButtonOrScroll > 0 else { return true }
+        let sinceOwn = Double(DispatchTime.now().uptimeNanoseconds - lastOwnButtonOrScroll) / 1e9
+        // Our own event shows up in the system's "last click" time too; only a click or
+        // scroll clearly after ours is the user's.
+        return sinceInput < sinceOwn - 0.15
     }
 
     /// Releases a button left down by an aborted action.
@@ -207,6 +252,7 @@ public final class MacMouseDriver {
             throw DriverError.eventCreationFailed
         }
         event.setIntegerValueField(.mouseEventClickState, value: clickState)
+        lastOwnButtonOrScroll = DispatchTime.now().uptimeNanoseconds
         event.post(tap: .cghidEventTap)
     }
 
@@ -239,34 +285,62 @@ public enum UserActivity {
     public static func secondsSinceKeyboardOrClick() -> Double {
         secondsSince([.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel])
     }
+
+    public static func secondsSinceKeyboard() -> Double {
+        secondsSince([.keyDown, .flagsChanged])
+    }
+
+    public static func secondsSinceClickOrScroll() -> Double {
+        secondsSince([.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel])
+    }
 }
 
-/// Idle mode: moves the pointer now and then the way a person at the desk does
-/// (mostly short repositioning, sometimes a longer move, pauses of a few seconds),
-/// never clicks, and stops as soon as the user touches the mouse or keyboard.
+/// Wandering over all connected displays (idle mode and demo), with the optional
+/// behaviours of `WanderOptions`. Stops when the user touches the mouse or keyboard.
 public enum IdleWander {
-    /// Runs until stopped. Throws DriverError.userTookOver when the user moves the mouse,
-    /// or DriverError.cancelled when `driver.shouldStop` says so.
-    public static func run(driver: MacMouseDriver, session: MotionSession, bounds: CGRect) throws {
-        let area = bounds.insetBy(dx: 60, dy: 60)
-        guard area.width > 10, area.height > 10 else { return }
-        driver.guardEnabled = true
+    /// Runs until stopped, or for `steps` steps. Throws DriverError.userTookOver when the
+    /// user moves the mouse, or DriverError.cancelled when `driver.shouldStop` says so.
+    public static func run(driver: MacMouseDriver, session: MotionSession,
+                           options: WanderOptions = WanderOptions(), style: WanderPlanner.Style = .idle,
+                           widthRange: ClosedRange<Double> = 16...80, steps: Int? = nil,
+                           progress: ((Int) -> Void)? = nil) throws {
+        let planner = WanderPlanner(displays: MacMouseDriver.displayBounds(), options: options,
+                                    style: style, widthRange: widthRange)
         driver.syncCursor()
-        while true {
-            try driver.play(session.hover(at: driver.cursor, duration: session.idlePause()))
-            let here = driver.cursor
-            var target: Vec2
-            if session.uniform(0...1) < 0.7 {
-                let angle = session.uniform(0...(2 * Double.pi))
-                let distance = session.uniform(40...280)
-                target = here + Vec2(cos(angle), sin(angle)) * distance
-            } else {
-                target = Vec2(session.uniform(Double(area.minX)...Double(area.maxX)),
-                              session.uniform(Double(area.minY)...Double(area.maxY)))
+        var step = 0
+        while steps == nil || step < steps! {
+            step += 1
+            progress?(step)
+            for action in planner.nextStep(from: driver.cursor, session: session) {
+                try perform(action, driver: driver, session: session)
             }
-            target.x = min(max(target.x, Double(area.minX)), Double(area.maxX))
-            target.y = min(max(target.y, Double(area.minY)), Double(area.maxY))
-            try driver.play(session.move(from: here, to: target, targetWidth: session.uniform(16...80)))
+        }
+    }
+
+    private static func perform(_ action: WanderAction, driver: MacMouseDriver, session: MotionSession) throws {
+        switch action {
+        case let .pause(seconds):
+            try driver.play(session.hover(at: driver.cursor, duration: seconds))
+        case let .move(to: target, width: width):
+            try driver.play(session.move(from: driver.cursor, to: target, targetWidth: width))
+        case let .click(button):
+            let b: CGMouseButton = button == .left ? .left : .right
+            try driver.press(b)
+            // The hand keeps its tremor while the button is down; usually 0 pixels.
+            try driver.play(session.hover(at: driver.cursor, duration: session.clickHold()))
+            try driver.release(b)
+        case let .middleDrag(to: target, width: width):
+            try driver.press(.center)
+            defer { driver.releaseHeldButton() }
+            try driver.play(session.hover(at: driver.cursor, duration: session.uniform(0.08...0.2)))
+            let normal = session.profile.speedFactor
+            session.profile.speedFactor = normal * session.profile.dragSpeedFactor
+            defer { session.profile.speedFactor = normal }
+            try driver.play(session.move(from: driver.cursor, to: target, targetWidth: width))
+            try driver.play(session.hover(at: driver.cursor, duration: session.uniform(0.05...0.25)))
+            try driver.release(.center)
+        case let .scroll(ticks):
+            try driver.play(scroll: ticks)
         }
     }
 }

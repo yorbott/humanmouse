@@ -45,6 +45,24 @@ final class AppModel: ObservableObject {
     @Published var useCustomRate = false
     @Published var rate: Double = 125
     @Published var leftHanded = false
+    /// Optional behaviours for demo and idle mode, each remembered.
+    @Published var stayInArea = UserDefaults.standard.bool(forKey: "stayInArea") {
+        didSet { UserDefaults.standard.set(stayInArea, forKey: "stayInArea") }
+    }
+    @Published var allowClicks = UserDefaults.standard.bool(forKey: "allowClicks") {
+        didSet { UserDefaults.standard.set(allowClicks, forKey: "allowClicks") }
+    }
+    @Published var allowMiddleDrag = UserDefaults.standard.bool(forKey: "allowMiddleDrag") {
+        didSet { UserDefaults.standard.set(allowMiddleDrag, forKey: "allowMiddleDrag") }
+    }
+    @Published var allowScroll = UserDefaults.standard.bool(forKey: "allowScroll") {
+        didSet { UserDefaults.standard.set(allowScroll, forKey: "allowScroll") }
+    }
+
+    var wanderOptions: WanderOptions {
+        WanderOptions(stayInArea: stayInArea, clicks: allowClicks, middleDrag: allowMiddleDrag, scroll: allowScroll)
+    }
+
     /// Tempo and target size drift slowly around the slider values while moving.
     @Published var slowVariation = UserDefaults.standard.object(forKey: "slowVariation") as? Bool ?? true {
         didSet { UserDefaults.standard.set(slowVariation, forKey: "slowVariation") }
@@ -152,22 +170,16 @@ final class AppModel: ObservableObject {
     func runDemo() {
         let count = demoCount
         let width = targetWidth
+        let options = wanderOptions
         perform("Demo") { driver, session, progress in
-            let bounds = MacMouseDriver.mainDisplayBounds().insetBy(dx: 80, dy: 80)
-            for i in 0..<count {
+            try IdleWander.run(driver: driver, session: session, options: options, style: .demo,
+                               widthRange: max(8, width * 0.6)...max(10, width * 2), steps: count) { i in
                 if let v = session.variation {
                     progress(String(format: "Demo %ld van %ld… (nu tempo %.2f×, doelgrootte %.0f pt)",
-                                    i + 1, count, session.profile.speedFactor * v.tempo, width * v.size))
+                                    i, count, session.profile.speedFactor * v.tempo, width * v.size))
                 } else {
-                    progress("Demo \(i + 1) van \(count)…")
+                    progress("Demo \(i) van \(count)…")
                 }
-                let target = Vec2(
-                    session.uniform(Double(bounds.minX)...Double(bounds.maxX)),
-                    session.uniform(Double(bounds.minY)...Double(bounds.maxY)))
-                let w = session.uniform(max(8, width * 0.6)...max(10, width * 2))
-                driver.syncCursor()
-                try driver.play(session.move(from: driver.cursor, to: target, targetWidth: w))
-                try driver.play(session.hover(at: driver.cursor, duration: session.thinkingPause()))
             }
         }
     }
@@ -229,8 +241,8 @@ final class AppModel: ObservableObject {
             let driver = MacMouseDriver()
             driver.guardEnabled = guardOn
             if idle {
-                // Typing, clicking or scrolling also means the user is back.
-                driver.shouldStop = { flag.value || UserActivity.secondsSinceKeyboardOrClick() < 1 }
+                // Typing, or a click or scroll that is not our own, also means the user is back.
+                driver.shouldStop = { [weak driver] in flag.value || (driver?.userIsBack() ?? false) }
             } else {
                 driver.shouldStop = { flag.value }
             }
@@ -278,9 +290,10 @@ final class AppModel: ObservableObject {
         refreshTrust()
         guard trusted else { return }
         let minutes = Int(idleMinutes)
+        let options = wanderOptions
         perform("Automatisch bewegen", idle: true) { driver, session, progress in
             progress("Automatisch bewegen (\(minutes) min geen activiteit). Beweeg de muis of typ om te stoppen.")
-            try IdleWander.run(driver: driver, session: session, bounds: MacMouseDriver.mainDisplayBounds())
+            try IdleWander.run(driver: driver, session: session, options: options, style: .idle)
         }
     }
 

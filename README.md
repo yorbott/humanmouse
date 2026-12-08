@@ -134,11 +134,22 @@ Rechtsboven in de menubalk, naast het Bedieningspaneel, staat een HumanMouse-ico
 
 Apps van anderen kunnen niets toevoegen aan het Bedieningspaneel zelf. Dat kan pas vanaf macOS 26, via een widget-extensie die je met de volledige Xcode bouwt en ondertekent. Daarom zit de snelle toegang in de menubalk.
 
-**Automatisch bij inactiviteit** (in de app onder *Bewegen*, of in de menubalk) begint na een instelbare tijd zonder muis- of toetsenbordgebruik (standaard 2 minuten) af en toe te bewegen, met het gekozen profiel. Het klikt nooit, en stopt zodra je de muis beweegt, typt, klikt of scrolt. Zonder app kan het ook in de terminal:
+**Automatisch bij inactiviteit** (in de app onder *Bewegen*, of in de menubalk) begint na een instelbare tijd zonder muis- of toetsenbordgebruik (standaard 2 minuten) af en toe te bewegen, over al je aangesloten schermen, met het gekozen profiel. Het stopt zodra je de muis beweegt, typt, klikt of scrolt. Zonder app kan het ook in de terminal:
 
 ```bash
 humanmouse idle --after 120
 ```
+
+**Gedrag** (voor demo en automatisch bewegen, elk los aan te zetten in de app of met een optie in de terminal):
+
+| App | Terminal | Wat het doet |
+|---|---|---|
+| Een tijdje in één gebied blijven | `--stay-in-area` | Blijft een aantal bewegingen in een gebied, met veel kortere pauzes, en gaat dan naar een ander gebied. |
+| Echt klikken | `--clicks` | Meestal links, soms rechts. Nooit in de buurt van de menubalk of het Dock, nooit dubbel. Na een rechtermuisklik gaat de cursor eerst minstens 500 pt weg en sluit het menu met een linkerklik, zodat er niets uit gekozen wordt. Let op: dit klikt echt op wat er onder de cursor staat. |
+| Scrollwielknop ingedrukt houden | `--middle-drag` | Soms de middelste knop vasthouden tijdens een beweging, zoals bij verschuiven in een node graph. |
+| Af en toe scrollen | `--scroll` | Een paar tikken van het scrollwiel die versnellen en vertragen, soms een tweede tik of een kleine correctie terug. |
+
+Klikken en scrollen van HumanMouse zelf tellen niet als "je bent terug". Alleen jouw eigen toetsen, klikken en scrolls stoppen het.
 
 ## Je eigen bewegingen leren en nabootsen
 

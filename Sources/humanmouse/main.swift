@@ -11,9 +11,14 @@ USAGE
   humanmouse click X Y [--right] [--double]
                                       move to (X, Y) and click
   humanmouse drag X1 Y1 X2 Y2         move to (X1, Y1), press, drag to (X2, Y2), release
-  humanmouse demo [--count N]         move between random points on the main display (no clicks)
+  humanmouse demo [--count N]         move between random points on all displays
   humanmouse idle [--after SECONDS]   move now and then after SECONDS without input (default 120);
-                                      never clicks, stops when you use the mouse or keyboard
+                                      stops when you use the mouse or keyboard
+      demo/idle behaviour (all off by default):
+        --stay-in-area  stay in one area for a while, with shorter pauses there
+        --clicks        really click (mostly left, sometimes right; never near menu bar or Dock)
+        --middle-drag   sometimes hold the middle button while moving
+        --scroll        now and then turn the scroll wheel
   humanmouse record [--seconds S] [--csv out.csv] [--svg out.svg]
                                       record your own mouse movement for comparison
   humanmouse check                    check (and request) the Accessibility permission

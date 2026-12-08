@@ -77,10 +77,26 @@ struct MoveView: View {
                     Stepper("Na \(Int(model.idleMinutes)) min zonder muis of toetsenbord",
                             value: $model.idleMinutes, in: 1...60, step: 1)
                         .disabled(!model.idleEnabled)
-                    Text("Beweegt af en toe zoals iemand die achter de computer zit, met het gekozen profiel. Klikt nooit. Stopt zodra je de muis of het toetsenbord aanraakt. Blijft werken als het venster dicht is; je bedient het dan via het icoon in de menubalk.")
+                    Text("Beweegt af en toe zoals iemand die achter de computer zit, over al je schermen, met het gekozen profiel en het gedrag hieronder. Stopt zodra je de muis of het toetsenbord aanraakt. Blijft werken als het venster dicht is; je bedient het dan via het icoon in de menubalk.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8)
+            }
+
+            GroupBox(label: Label("Gedrag bij demo en automatisch bewegen", systemImage: "hand.point.up.left")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Een tijdje in één gebied blijven, met kortere pauzes", isOn: $model.stayInArea)
+                    Toggle("Echt klikken (meestal links, soms rechts)", isOn: $model.allowClicks)
+                    if model.allowClicks {
+                        Text("Klikt echt op wat er onder de cursor staat. Nooit bij de menubalk of het Dock, nooit dubbel. Na een rechtermuisklik gaat de cursor eerst ver weg en sluit hij het menu met een linkerklik, zodat er niets uit gekozen wordt.")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Toggle("Soms de scrollwielknop ingedrukt houden tijdens het bewegen", isOn: $model.allowMiddleDrag)
+                    Toggle("Af en toe scrollen", isOn: $model.allowScroll)
                 }
                 .padding(8)
             }

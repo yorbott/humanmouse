@@ -64,31 +64,21 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
 
     case "demo":
         let count = try args.int("count") ?? 10
-        let bounds = MacMouseDriver.mainDisplayBounds().insetBy(dx: 80, dy: 80)
-        print("demo: \(count) movements (seed \(session.seed)). Grab the mouse or press Ctrl-C to stop.")
-        for i in 0..<max(count, 1) {
-            let target = Vec2(
-                session.uniform(Double(bounds.minX)...Double(bounds.maxX)),
-                session.uniform(Double(bounds.minY)...Double(bounds.maxY)))
-            let w = session.uniform(14...120)
-            driver.syncCursor()
-            let samples = session.move(from: driver.cursor, to: target, targetWidth: w)
-            print(String(format: "  %2ld → (%.0f, %.0f) width %.0f  %@", i + 1, target.x, target.y, w,
-                         TrajectoryStats(samples).description))
-            try driver.play(samples)
-            try driver.play(session.hover(at: driver.cursor, duration: session.thinkingPause()))
-        }
+        print("demo: \(count) steps over all displays (seed \(session.seed)). Grab the mouse or press Ctrl-C to stop.")
+        try IdleWander.run(driver: driver, session: session, options: wanderOptions(args), style: .demo,
+                           widthRange: 14...120, steps: max(count, 1)) { i in print("  step \(i)") }
 
     case "idle":
         let after = try args.double("after") ?? 120
-        print("idle mode: starts after \(Int(after)) s without mouse or keyboard input, never clicks,")
+        let options = wanderOptions(args)
+        print("idle mode: starts after \(Int(after)) s without mouse or keyboard input" + (options.clicks ? "" : ", never clicks") + ",")
         print("stops as soon as you use the mouse or keyboard. Ctrl-C to quit.")
         while true {
             while UserActivity.secondsIdle() < after { sleep(2) }
             print("no input for \(Int(after)) s: moving")
-            driver.shouldStop = { UserActivity.secondsSinceKeyboardOrClick() < 1 }
+            driver.shouldStop = { [weak driver] in driver?.userIsBack() ?? false }
             do {
-                try IdleWander.run(driver: driver, session: session, bounds: MacMouseDriver.mainDisplayBounds())
+                try IdleWander.run(driver: driver, session: session, options: options, style: .idle)
             } catch DriverError.userTookOver {
                 print("welcome back: stopped, waiting for inactivity again")
             } catch DriverError.cancelled {
@@ -99,6 +89,11 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
     default:
         throw CLIError("unknown command '\(command)'")
     }
+}
+
+private func wanderOptions(_ args: Arguments) -> WanderOptions {
+    WanderOptions(stayInArea: args.flags.contains("stay-in-area"), clicks: args.flags.contains("clicks"),
+                  middleDrag: args.flags.contains("middle-drag"), scroll: args.flags.contains("scroll"))
 }
 
 private func moveTo(_ target: Vec2, width: Double, driver: MacMouseDriver, session: MotionSession) throws {

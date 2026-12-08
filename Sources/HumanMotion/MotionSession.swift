@@ -186,4 +186,8 @@ public final class MotionSession {
     public func uniform(_ range: ClosedRange<Double>) -> Double {
         rng.uniform(range)
     }
+
+    public func logNormal(median: Double, sigma: Double) -> Double {
+        rng.logNormal(median: median, sigma: sigma)
+    }
 }
