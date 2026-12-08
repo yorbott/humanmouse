@@ -88,6 +88,7 @@ struct MoveView: View {
 
     private var profileSection: some View {
         SettingsSection("Profiel") {
+            Group {
             SettingRow("Bewegingsstijl",
                        subtitle: model.choice == .mine && model.personal == nil
                            ? "Je hebt nog geen eigen profiel. Maak er een via Kalibreren."
@@ -106,6 +107,7 @@ struct MoveView: View {
             SliderRow(title: "Tempo", value: $model.speed, range: 0.5...2, format: "%.2f×")
             RowDivider()
             SliderRow(title: "Doelgrootte", value: $model.targetWidth, range: 8...160, format: "%.0f pt")
+            }
             RowDivider()
             ToggleRow("Natuurlijke variatie",
                       subtitle: "Tempo en nauwkeurigheid dwalen langzaam rond de ingestelde waarden, zoals aandacht en vermoeidheid wisselen.",
