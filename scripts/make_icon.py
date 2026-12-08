@@ -99,9 +99,11 @@ def draw_icon():
 
 
 def write_icns(master, path):
+    # The PNG entries that iconutil itself writes. The small icp4/icp5/icp6 PNG entries are
+    # left out: some macOS versions ignore an icon file that contains them.
     entries = [
-        (b"icp4", 16), (b"icp5", 32), (b"icp6", 64), (b"ic07", 128), (b"ic08", 256),
-        (b"ic09", 512), (b"ic10", 1024), (b"ic11", 32), (b"ic12", 64), (b"ic13", 256), (b"ic14", 512),
+        (b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024),
+        (b"ic11", 32), (b"ic12", 64), (b"ic13", 256), (b"ic14", 512),
     ]
     chunks = b""
     for kind, px in entries:

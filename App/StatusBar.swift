@@ -2,20 +2,29 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Icon in the menu bar (top right, next to Control Center) with quick actions.
-/// Third-party apps cannot add modules to Control Center itself before macOS 26,
-/// so this is the place for quick access.
-final class StatusBarController: NSObject, NSMenuDelegate {
+/// Icon in the menu bar (top right, next to Control Center). A click opens a small panel
+/// with the quick actions. Third-party apps cannot add modules to Control Center itself
+/// before macOS 26, so this is the place for quick access.
+final class StatusBarController: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let popover = NSPopover()
     private weak var model: AppModel?
     private var cancellables = Set<AnyCancellable>()
 
     init(model: AppModel) {
         self.model = model
         super.init()
-        let menu = NSMenu()
-        menu.delegate = self
-        item.menu = menu
+
+        let panel = MenuBarPanel(close: { [weak self] in self?.popover.performClose(nil) })
+            .environmentObject(model)
+        popover.contentViewController = NSHostingController(rootView: panel)
+        popover.behavior = .transient  // closes when you click elsewhere
+        popover.animates = true
+
+        if let button = item.button {
+            button.target = self
+            button.action = #selector(togglePanel(_:))
+        }
         updateIcon()
         model.objectWillChange
             .sink { [weak self] _ in
@@ -23,6 +32,20 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 DispatchQueue.main.async { self?.updateIcon() }
             }
             .store(in: &cancellables)
+    }
+
+    @objc private func togglePanel(_ sender: NSStatusBarButton) {
+        if popover.isShown {
+            popover.performClose(sender)
+            return
+        }
+        model?.refreshTrust()
+        if let view = popover.contentViewController?.view {
+            view.layoutSubtreeIfNeeded()
+            popover.contentSize = view.fittingSize
+        }
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
     }
 
     private func updateIcon() {
@@ -36,74 +59,168 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             : model.idleEnabled ? "HumanMouse: wacht op inactiviteit (\(Int(model.idleMinutes)) min)"
             : "HumanMouse"
     }
+}
 
-    // MARK: Menu
+/// The panel that opens from the menu bar icon.
+struct MenuBarPanel: View {
+    @EnvironmentObject var model: AppModel
+    var close: () -> Void
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        guard let model = model else { return }
+    private static let delays = [1, 2, 5, 10, 15, 30]
 
-        let header = NSMenuItem(title: model.isRunning ? model.status : "HumanMouse", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        menu.addItem(.separator())
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
 
-        if model.isRunning {
-            add(to: menu, "Stop", #selector(stop))
-        } else {
-            add(to: menu, "Start demo (\(model.demoCount) bewegingen)", #selector(demo))
+            if !model.trusted {
+                permissionNotice
+            }
+
+            startStopButton
+
+            idleCard
+
+            HStack {
+                Text("Profiel")
+                    .foregroundColor(.secondary)
+                Spacer()
+                Picker("Profiel", selection: $model.choice) {
+                    ForEach(ProfileChoice.allCases) { choice in
+                        Text(choice.title).tag(choice)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .disabled(model.isRunning)
+            }
+
+            Divider()
+
+            HStack {
+                Button(action: { close(); model.showMainWindow() }) {
+                    Label("Open venster", systemImage: "macwindow")
+                }
+                Spacer()
+                Button(action: { NSApp.terminate(nil) }) {
+                    Label("Stop app", systemImage: "power")
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.callout)
         }
-
-        let idle = add(to: menu, "Automatisch bij inactiviteit", #selector(toggleIdle))
-        idle.state = model.idleEnabled ? .on : .off
-
-        let delays = NSMenu()
-        for minutes in [1, 2, 5, 10, 15, 30] {
-            let option = add(to: delays, "\(minutes) min", #selector(setDelay(_:)))
-            option.tag = minutes
-            option.state = Int(model.idleMinutes) == minutes ? .on : .off
-        }
-        let delayItem = NSMenuItem(title: "Wachttijd: \(Int(model.idleMinutes)) min", action: nil, keyEquivalent: "")
-        delayItem.submenu = delays
-        menu.addItem(delayItem)
-
-        let profiles = NSMenu()
-        for choice in ProfileChoice.allCases {
-            let option = add(to: profiles, choice.title, #selector(setProfile(_:)))
-            option.representedObject = choice.rawValue
-            option.state = model.choice == choice ? .on : .off
-            if choice == .mine && model.personal == nil { option.isEnabled = false }
-        }
-        let profileItem = NSMenuItem(title: "Profiel: \(model.choice.title)", action: nil, keyEquivalent: "")
-        profileItem.submenu = profiles
-        menu.addItem(profileItem)
-
-        menu.addItem(.separator())
-        add(to: menu, "Open HumanMouse…", #selector(openWindow))
-        add(to: menu, "Stop HumanMouse", #selector(quit), key: "q")
+        .padding(16)
+        .frame(width: 300)
     }
 
-    @discardableResult
-    private func add(to menu: NSMenu, _ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
-        let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        menuItem.target = self
-        menu.addItem(menuItem)
-        return menuItem
-    }
+    // MARK: Parts
 
-    @objc private func stop() { model?.stop() }
-    @objc private func demo() { model?.runDemo() }
-    @objc private func toggleIdle() { model?.idleEnabled.toggle() }
-    @objc private func setDelay(_ sender: NSMenuItem) { model?.idleMinutes = Double(sender.tag) }
-
-    @objc private func setProfile(_ sender: NSMenuItem) {
-        if let raw = sender.representedObject as? String, let choice = ProfileChoice(rawValue: raw) {
-            model?.choice = choice
+    private var header: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 36, height: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("HumanMouse")
+                    .font(.headline)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(stateColor)
+                        .frame(width: 7, height: 7)
+                    Text(stateText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
         }
     }
 
-    @objc private func openWindow() { model?.showMainWindow() }
-    @objc private func quit() { NSApp.terminate(nil) }
+    private var permissionNotice: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundColor(.orange)
+            Text("Nog geen toestemming om de muis te bewegen.")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Geef") { model.refreshTrust(prompt: true); model.openAccessibilitySettings() }
+                .controlSize(.small)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+    }
+
+    private var startStopButton: some View {
+        Button(action: { model.isRunning ? model.stop() : model.runDemo() }) {
+            HStack {
+                Image(systemName: model.isRunning ? "stop.fill" : "play.fill")
+                Text(model.isRunning ? "Stop" : "Start demo")
+                    .fontWeight(.semibold)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .tint(model.isRunning ? .red : .accentColor)
+        .keyboardShortcut(.defaultAction)
+    }
+
+    private var idleCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $model.idleEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Automatisch bewegen")
+                    Text("Bij inactiviteit, stopt zodra jij iets doet")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Na hoeveel minuten")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Picker("Na hoeveel minuten", selection: delayBinding) {
+                    ForEach(MenuBarPanel.delays, id: \.self) { minutes in
+                        Text("\(minutes)").tag(minutes)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+            .disabled(!model.idleEnabled)
+            .opacity(model.idleEnabled ? 1 : 0.45)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+    }
+
+    // MARK: State
+
+    private var delayBinding: Binding<Int> {
+        Binding(
+            get: {
+                let current = Int(model.idleMinutes)
+                return MenuBarPanel.delays.contains(current) ? current : 2
+            },
+            set: { model.idleMinutes = Double($0) })
+    }
+
+    private var stateColor: Color {
+        if model.isRunning { return model.idleActive ? .blue : .green }
+        if model.idleEnabled { return .orange }
+        return .secondary
+    }
+
+    private var stateText: String {
+        if model.isRunning { return model.idleActive ? "Beweegt automatisch" : model.status }
+        if model.idleEnabled { return "Wacht op \(Int(model.idleMinutes)) min inactiviteit" }
+        return "Klaar"
+    }
 }
 
 /// Hands the SwiftUI window to the model, so the menu bar can bring it back after closing.

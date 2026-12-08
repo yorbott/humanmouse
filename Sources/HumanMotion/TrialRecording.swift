@@ -1,0 +1,51 @@
+import Foundation
+
+/// Raw movements (from calibration, a free recording or a CSV import) saved as JSON,
+/// so they can be analysed again later or shared to tune the motion model.
+public struct TrialRecording: Codable, Sendable {
+    public static let formatName = "humanmouse-recording"
+
+    public var format: String
+    public var version: Int
+    public var created: Date
+    /// Where the movements came from, e.g. "Kalibratie (40 bewegingen)".
+    public var source: String
+    public var trials: [Trial]
+
+    public init(source: String, trials: [Trial], created: Date = Date()) {
+        format = TrialRecording.formatName
+        version = 1
+        self.created = created
+        self.source = source
+        self.trials = trials
+    }
+
+    public func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(self)
+    }
+
+    public static func decode(_ data: Data) throws -> TrialRecording {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let recording = try decoder.decode(TrialRecording.self, from: data)
+        guard recording.format == formatName else { throw RecordingError.notARecording }
+        return recording
+    }
+
+    public func save(to url: URL) throws {
+        try encoded().write(to: url, options: .atomic)
+    }
+
+    public static func load(from url: URL) throws -> TrialRecording {
+        try decode(Data(contentsOf: url))
+    }
+}
+
+public enum RecordingError: Error, CustomStringConvertible {
+    case notARecording
+
+    public var description: String { "not a humanmouse recording (expected format \"\(TrialRecording.formatName)\")" }
+}

@@ -20,7 +20,7 @@ struct AnalysisView: View {
             } else {
                 HStack(spacing: 12) {
                     Image(systemName: "chart.bar").font(.system(size: 28)).foregroundColor(.secondary)
-                    Text("Nog geen analyse. Kalibreer (het nauwkeurigst), maak een vrije opname of importeer een CSV van `humanmouse record`.")
+                    Text("Nog geen analyse. Kalibreer (het nauwkeurigst), maak een vrije opname of importeer een opname.")
                         .foregroundColor(.secondary)
                 }
                 .padding(.top, 8)
@@ -60,7 +60,7 @@ struct AnalysisView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Spacer()
-                    Button("Importeer CSV…") { importCSV() }
+                    Button("Importeer…") { importFile() }
                         .disabled(model.isRecording || model.isAnalysing)
                 }
             }
@@ -80,7 +80,10 @@ struct AnalysisView: View {
                     .foregroundColor(.secondary)
             }
             Spacer()
-            Button("Exporteer…") { exportProfile() }
+            Button("Exporteer opname…") { exportRecording() }
+                .disabled(model.lastTrials.isEmpty)
+                .help("Bewaart je ruwe bewegingen als JSON, om later opnieuw te analyseren of te delen")
+            Button("Exporteer profiel…") { exportProfile() }
             Button("Opslaan als Mijn profiel") { model.savePersonal() }
                 .buttonStyle(.borderedProminent)
         }
@@ -243,13 +246,26 @@ struct AnalysisView: View {
 
     // MARK: Files
 
-    private func importCSV() {
+    private func importFile() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.allowedContentTypes = [.commaSeparatedText, .json]
         panel.allowsMultipleSelection = false
-        panel.message = "Kies een opname van `humanmouse record` (t,x,y)"
+        panel.message = "Kies een geëxporteerde opname (.json) of een CSV van `humanmouse record` (t,x,y)"
         if panel.runModal() == .OK, let url = panel.url {
-            model.importCSV(url)
+            if url.pathExtension.lowercased() == "json" {
+                model.importRecording(url)
+            } else {
+                model.importCSV(url)
+            }
+        }
+    }
+
+    private func exportRecording() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "humanmouse-opname.json"
+        if panel.runModal() == .OK, let url = panel.url {
+            model.exportRecording(to: url)
         }
     }
 

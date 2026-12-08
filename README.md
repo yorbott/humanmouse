@@ -109,6 +109,8 @@ De app heeft drie onderdelen:
 
 Elke keer dat je de app opnieuw bouwt, moet je de Toegankelijkheid-toestemming opnieuw aanzetten. De app is namelijk niet officieel ondertekend, dus macOS ziet een nieuwe build als een ander programma.
 
+Zie je in het Dock een leeg icoon? macOS bewaart iconen in een cache. `make app` vernieuwt die nu zelf. Helpt dat niet, herstart dan het Dock met `killall Dock`.
+
 ### Toestemming na een nieuwe build
 
 Zonder vast certificaat ziet macOS elke nieuwe build als een ander programma. De oude regel in Toegankelijkheid werkt dan niet meer, en er verschijnt geen nieuwe. Reset de toestemming:
@@ -128,7 +130,7 @@ Open daarna de app en geef opnieuw toestemming.
 
 ### Menubalk en automatisch bewegen
 
-Rechtsboven in de menubalk, naast het Bedieningspaneel, staat een HumanMouse-icoon. Daar kun je een demo starten of stoppen, automatisch bewegen aan- of uitzetten, de wachttijd instellen, een profiel kiezen en het venster weer openen. Dat werkt ook als het venster dicht is.
+Rechtsboven in de menubalk, naast het Bedieningspaneel, staat een HumanMouse-icoon. Een klik opent een klein paneel met een grote start/stop-knop, een schakelaar voor automatisch bewegen met de wachttijd in minuten, een profielkeuze en een knop om het venster weer te openen. Dat werkt ook als het venster dicht is.
 
 Apps van anderen kunnen niets toevoegen aan het Bedieningspaneel zelf. Dat kan pas vanaf macOS 26, via een widget-extensie die je met de volledige Xcode bouwt en ondertekent. Daarom zit de snelle toegang in de menubalk.
 
@@ -158,6 +160,7 @@ humanmouse idle --after 120
 2. **Meten.** Per beweging meet HumanMouse onder meer de bewegingstijd tegenover de moeilijkheid (Fitts), waar de topsnelheid valt, hoe ver de eerste slag te kort of te lang uitkomt, de kromming, het aantal correctieslagen, de meetfrequentie van je muis en je klikritme.
 3. **Schatten.** HumanMouse begint met directe schattingen en simuleert dan precies dezelfde bewegingen (zelfde start, doel en grootte). Elke parameter wordt bijgesteld tot de nagebootste bewegingen, gemeten met exact dezelfde code, dezelfde statistieken hebben als die van jou.
 4. **Vergelijken.** Je krijgt een tabel *jij tegenover nagebootst*, een Fitts-grafiek en dezelfde bewegingen naast elkaar getekend.
+5. **Bewaren of delen.** *Exporteer opname…* bewaart je ruwe bewegingen als JSON (bij kalibratie met de echte doelen). Via *Importeer…* analyseer je ze later opnieuw, of in de terminal met `humanmouse learn opname.json`.
 
 Daarna gebruik je het profiel zo:
 
@@ -174,6 +177,7 @@ Sources/HumanMotion/      puur bewegingsmodel (portable, getest)
   MotionSession.swift       sampling op de rapportagefrequentie, hover, kliktiming
   HumanProfile.swift        alle parameters en presets
   MotionLearning.swift      meten, profiel schatten, vergelijken
+  TrialRecording.swift      opnames bewaren en laden (JSON)
   MacMouseDriver.swift      CGEvent-driver en recorder (alleen macOS)
 Sources/humanmouse/       CLI
 App/                      SwiftUI-app (make app)

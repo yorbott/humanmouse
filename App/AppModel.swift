@@ -62,6 +62,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var preview: [[TrajectorySample]] = []
     @Published private(set) var report: FitReport?
     @Published private(set) var reportSource = ""
+    /// The movements behind the current report, for "Exporteer opname…".
+    @Published private(set) var lastTrials: [Trial] = []
     @Published var freeSeconds: Double = 60
 
     // Idle mode
@@ -266,7 +268,17 @@ final class AppModel: ObservableObject {
     // MARK: Menu bar and window
 
     func installStatusItem() {
+        applyAppIcon()
         if statusBar == nil { statusBar = StatusBarController(model: self) }
+    }
+
+    /// Sets the Dock icon from the bundled icon file. The Dock normally reads it from
+    /// Info.plist, but macOS caches icons, so a rebuilt app could keep showing a blank icon.
+    private func applyAppIcon() {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let image = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = image
+        }
     }
 
     func attach(window: NSWindow) {
@@ -337,7 +349,7 @@ final class AppModel: ObservableObject {
                 self.isAnalysing = false
                 switch result {
                 case .success(let report):
-                    self.setReport(report, source: source)
+                    self.setReport(report, source: source, trials: trials)
                 case .failure(let error):
                     if case let FitError.notEnoughData(usable, needed) = error {
                         self.status = "Te weinig bruikbare bewegingen (\(usable), minimaal \(needed)). Neem langer op en beweeg tussen verschillende punten."
@@ -349,9 +361,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func setReport(_ report: FitReport, source: String) {
+    func setReport(_ report: FitReport, source: String, trials: [Trial]) {
         self.report = report
         reportSource = source
+        lastTrials = trials
         status = "Analyse klaar: \(report.measured.trials) bewegingen"
         section = .analyse
     }
@@ -366,6 +379,25 @@ final class AppModel: ObservableObject {
             regeneratePreview()
         } catch {
             status = "Opslaan mislukt: \(error.localizedDescription)"
+        }
+    }
+
+    func importRecording(_ url: URL) {
+        do {
+            let recording = try TrialRecording.load(from: url)
+            analyse(source: "\(recording.source), uit \(url.lastPathComponent)") { recording.trials }
+        } catch {
+            status = "Openen mislukt: \(error)"
+        }
+    }
+
+    func exportRecording(to url: URL) {
+        guard !lastTrials.isEmpty else { return }
+        do {
+            try TrialRecording(source: reportSource, trials: lastTrials).save(to: url)
+            status = "Opname (\(lastTrials.count) bewegingen) geëxporteerd naar \(url.lastPathComponent)"
+        } catch {
+            status = "Exporteren mislukt: \(error.localizedDescription)"
         }
     }
 

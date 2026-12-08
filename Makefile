@@ -8,6 +8,10 @@ APP_SOURCES := Sources/HumanMotion/*.swift App/*.swift
 # with every build.
 SIGN_ID ?= $(shell security find-identity -v -p codesigning 2>/dev/null | grep -q '"HumanMouse Development"' && echo "HumanMouse Development" || echo "-")
 UNIVERSAL := .build/apple/Products/Release/humanmouse
+# macOS caches app icons. Touching the bundle and re-registering it makes Finder and the
+# Dock pick up a new or changed icon.
+LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+REFRESH_ICON = touch $(APP); if [ -x $(LSREGISTER) ]; then $(LSREGISTER) -f $(APP); fi
 
 .PHONY: build build-swiftc universal app app-universal icon reset-permission test install clean demo-svg
 
@@ -39,6 +43,7 @@ app:
 	cp App/Info.plist $(APP)/Contents/Info.plist
 	cp App/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	codesign --force --sign "$(SIGN_ID)" $(APP)
+	@$(REFRESH_ICON)
 	@echo "signed with: $(SIGN_ID)"
 	@echo "app: $(APP)  (open with: open $(APP))"
 
@@ -52,6 +57,7 @@ app-universal:
 	cp App/Info.plist $(APP)/Contents/Info.plist
 	cp App/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	codesign --force --sign "$(SIGN_ID)" $(APP)
+	@$(REFRESH_ICON)
 	@echo "signed with: $(SIGN_ID)"
 	@lipo -info $(APP)/Contents/MacOS/HumanMouse
 

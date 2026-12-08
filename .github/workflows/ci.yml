@@ -30,6 +30,10 @@ jobs:
         run: |
           make app-universal
           plutil -lint dist/HumanMouse.app/Contents/Info.plist
+          # The icon must be a file macOS itself can read, or the Dock shows a blank icon.
+          iconutil -c iconset -o "$RUNNER_TEMP/AppIcon.iconset" dist/HumanMouse.app/Contents/Resources/AppIcon.icns
+          ls "$RUNNER_TEMP/AppIcon.iconset"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' dist/HumanMouse.app/Contents/Info.plist)" = AppIcon.icns
           cd dist && ditto -c -k --keepParent HumanMouse.app HumanMouse.zip
       - uses: actions/upload-artifact@v4
         with:

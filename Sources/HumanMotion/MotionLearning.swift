@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Data
 
 /// One aimed movement: from where the cursor was (usually the previous click) to a target.
-public struct Trial: Sendable {
+public struct Trial: Sendable, Codable {
     /// Cursor positions, ending at (or just before) the press on the target.
     public var samples: [TrajectorySample]
     public var start: Vec2

@@ -1,7 +1,7 @@
 import Foundation
 
 /// A 2D vector in screen points (macOS global coordinates: origin top-left, y grows downward).
-public struct Vec2: Equatable, Hashable, Sendable, CustomStringConvertible {
+public struct Vec2: Equatable, Hashable, Sendable, Codable, CustomStringConvertible {
     public var x: Double
     public var y: Double
 

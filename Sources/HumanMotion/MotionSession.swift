@@ -1,7 +1,7 @@
 import Foundation
 
 /// A timestamped cursor position. `t` is seconds from the start of the sequence.
-public struct TrajectorySample: Sendable, Equatable {
+public struct TrajectorySample: Sendable, Equatable, Codable {
     public var t: Double
     public var position: Vec2
 

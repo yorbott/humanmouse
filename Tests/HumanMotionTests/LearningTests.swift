@@ -181,4 +181,18 @@ final class LearningTests: XCTestCase {
         try ProfileStore.save(p, to: url)
         XCTAssertEqual(try ProfileStore.load(from: url), p)
     }
+
+    func testRecordingRoundTrip() throws {
+        let samples = [TrajectorySample(t: 0, position: Vec2(10, 20)), TrajectorySample(t: 0.008, position: Vec2(12.5, 21))]
+        let trial = Trial(samples: samples, start: Vec2(10, 20), target: Vec2(300, 200), width: 32,
+                          pressTime: 0.5, pressDuration: 0.09)
+        let recording = TrialRecording(source: "test", trials: [trial, trial])
+        let back = try TrialRecording.decode(recording.encoded())
+        XCTAssertEqual(back.source, "test")
+        XCTAssertEqual(back.trials.count, 2)
+        XCTAssertEqual(back.trials[0].samples, samples)
+        XCTAssertEqual(back.trials[0].target, Vec2(300, 200))
+        XCTAssertEqual(back.trials[0].pressDuration, 0.09)
+        XCTAssertThrowsError(try TrialRecording.decode(Data("{\"format\":\"other\",\"version\":1,\"created\":\"2026-01-01T00:00:00Z\",\"source\":\"x\",\"trials\":[]}".utf8)))
+    }
 }

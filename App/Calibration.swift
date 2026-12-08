@@ -125,7 +125,7 @@ final class CalibrationModel: ObservableObject {
                 switch result {
                 case .success(let report):
                     self.phase = .done
-                    self.app?.setReport(report, source: "Kalibratie (\(data.count) bewegingen)")
+                    self.app?.setReport(report, source: "Kalibratie (\(data.count) bewegingen)", trials: data)
                 case .failure(let error):
                     self.phase = .failed("\(error)")
                 }

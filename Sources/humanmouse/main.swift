@@ -23,8 +23,9 @@ USAGE
   humanmouse stats file.csv           kinematic statistics of a recorded/simulated trajectory
   humanmouse plot file.csv [more.csv ...] --svg out.svg
                                       render CSV trajectories as an SVG
-  humanmouse learn file.csv [more.csv ...] [--width W] [--out profile.json]
-                                      learn your style from recordings; saves it as profile "mine"
+  humanmouse learn file.csv|rec.json [more ...] [--width W] [--out profile.json]
+                                      learn your style from CSV recordings or recordings exported
+                                      from the app; saves it as profile "mine"
 
 OPTIONS
   --width W        target size in points (default 24; bigger = faster, less careful)
@@ -128,7 +129,14 @@ func runLearn(_ args: Arguments) throws {
     let width = try args.double("width") ?? 24
     var trials: [Trial] = []
     for path in args.positional {
-        let found = MovementSegmenter.trials(from: TrajectoryCSV.decode(try readFile(path)), assumedWidth: width)
+        let found: [Trial]
+        if path.lowercased().hasSuffix(".json") {
+            // A recording exported from the app (calibration keeps the real targets and sizes).
+            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            found = try TrialRecording.load(from: url).trials
+        } else {
+            found = MovementSegmenter.trials(from: TrajectoryCSV.decode(try readFile(path)), assumedWidth: width)
+        }
         print("\(path): \(found.count) movements")
         trials += found
     }
