@@ -201,4 +201,18 @@ final class OrganicMotionTests: XCTestCase {
         // The same movement takes clearly different times as the tempo drifts.
         XCTAssertGreaterThan(durations.max()! / durations.min()!, 1.4)
     }
+
+    func testPaceOfChangeVariesItself() {
+        var rng = HumanRNG(seed: 22)
+        var v = SlowVariation()
+        var paces: [Double] = []
+        for _ in 0..<4000 {
+            v.advance(by: 1, rng: &rng)
+            paces.append(v.tempoPace)
+        }
+        XCTAssertLessThan(paces.min()!, 0.6, "sometimes it changes slowly")
+        XCTAssertGreaterThan(paces.max()!, 1.6, "and sometimes quickly")
+        // The range of the tempo itself stays the same.
+        XCTAssertTrue(v.tempo > 0.6 && v.tempo < 1.5)
+    }
 }
