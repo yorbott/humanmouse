@@ -195,4 +195,24 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(back.trials[0].pressDuration, 0.09)
         XCTAssertThrowsError(try TrialRecording.decode(Data("{\"format\":\"other\",\"version\":1,\"created\":\"2026-01-01T00:00:00Z\",\"source\":\"x\",\"trials\":[]}".utf8)))
     }
+
+    func testTimingIncludesFinalCorrectionsButNotReactionTime() throws {
+        // A real calibration trial: the resting cursor is reported once, the hand starts
+        // 0.3 s later, and the click follows shortly after the last tiny correction.
+        let generated = calibrationTrials(.standard, count: 1, seed: 31)[0]
+        let moving = generated.samples.dropFirst().map { TrajectorySample(t: $0.t + 0.3, position: $0.position) }
+        var samples = [TrajectorySample(t: 0, position: generated.samples[0].position)] + moving
+        let lastMove = samples.last!
+        // Slow 1-pixel corrections at the end (well below 5% of the peak speed).
+        samples.append(TrajectorySample(t: lastMove.t + 0.12, position: lastMove.position + Vec2(1, 0)))
+        samples.append(TrajectorySample(t: lastMove.t + 0.25, position: lastMove.position + Vec2(1, 1)))
+        let press = lastMove.t + 0.28
+        let trial = Trial(samples: samples, start: generated.start, target: generated.target, width: generated.width,
+                          pressTime: press, pressDuration: 0.08)
+        let f = try XCTUnwrap(TrialAnalyzer.features(of: trial))
+        let expected = (lastMove.t + 0.25) - 0.3
+        XCTAssertEqual(f.movementTime, expected, accuracy: 0.03)
+        XCTAssertEqual(f.dwell ?? -1, 0.03, accuracy: 0.005)
+        XCTAssertEqual(f.clutches, 0, "the hand at rest before starting is not a lift")
+    }
 }

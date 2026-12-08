@@ -101,6 +101,16 @@ struct AnalysisView: View {
         }
     }
 
+    /// The limits of the parametric model only matter when comparing with that model:
+    /// Mijn profiel is generated from your own movements.
+    private func visibleNotes(_ report: FitReport) -> [FitNote] {
+        guard report.library != nil, !compareWithModel else { return report.notes }
+        return report.notes.filter { note in
+            if case .parametersAtLimit = note { return false }
+            return true
+        }
+    }
+
     private func shown(_ report: FitReport) -> FitReport {
         guard let library = report.library, !compareWithModel else { return report }
         return library.applied(to: report)
@@ -132,7 +142,7 @@ struct AnalysisView: View {
 
         savedSummary
 
-        ForEach(Array(report.notes.enumerated()), id: \.offset) { item in
+        ForEach(Array(visibleNotes(report).enumerated()), id: \.offset) { item in
             Label(dutch(item.element), systemImage: "info.circle")
                 .font(.callout)
                 .foregroundColor(.secondary)

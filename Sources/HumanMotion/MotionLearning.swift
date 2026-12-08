@@ -80,18 +80,32 @@ public enum TrialAnalyzer {
         guard s.count >= 6 else { return nil }
         let speeds = TrajectoryStats.smoothedSpeeds(s, window: 2)
         guard let peak = speeds.max(), peak > 60 else { return nil }
-        let threshold = max(25, 0.05 * peak)
-        guard let onsetIndex = speeds.firstIndex(where: { $0 > threshold }),
-              let endIndex = speeds.lastIndex(where: { $0 > threshold }),
-              endIndex > onsetIndex + 2 else { return nil }
-        let o = max(0, onsetIndex - 1)
-        let e = min(s.count - 1, endIndex + 1)
+        // Onset: the last report before the cursor clearly leaves its resting place. (A
+        // threshold relative to the peak speed would miss the slow start of a fast flick.)
+        guard let firstMoved = s.firstIndex(where: { $0.position.distance(to: s[0].position) > 2 }) else { return nil }
+        let o = max(0, firstMoved - 1)
+        // End: the last report before the click when it is known, so the slow final
+        // corrections count too (that is where small targets cost their time). Otherwise
+        // the last report that still moves at a perceptible speed.
+        var e: Int
+        if let press = trial.pressTime, let last = s.lastIndex(where: { $0.t <= press + 1e-6 }) {
+            e = last
+        } else if let endIndex = speeds.lastIndex(where: { $0 > 25 }) {
+            e = min(s.count - 1, endIndex + 1)
+        } else {
+            return nil
+        }
+        guard e > o + 2 else { return nil }
 
         let target = trial.target
         let startPos = s[o].position
         let distance = startPos.distance(to: target)
         guard distance > 20 else { return nil }
-        let movementTime = s[e].t - s[o].t
+        // The resting sample can be from long before the hand started (reaction time):
+        // the movement starts one report interval before the first moved report.
+        let firstGap = s[o + 1].t - s[o].t
+        let startTime = firstGap > 0.05 ? s[o + 1].t - 0.008 : s[o].t
+        let movementTime = s[e].t - startTime
         guard movementTime > 0.05 else { return nil }
 
         var path = 0.0
@@ -111,7 +125,8 @@ public enum TrialAnalyzer {
         var strokeStart = o
         var clutchPauses: [Double] = []
         var strokeLengths: [Double] = []
-        for j in (o + 1)...e {
+        // (The gap before the first moved report is the hand at rest, not a lift.)
+        for j in (o + 1)...e where j > o + 1 {
             let gap = s[j].t - s[j - 1].t
             guard gap > liftGap else { continue }
             if s[j - 1].position.distance(to: target) > 0.25 * distance {
@@ -124,7 +139,7 @@ public enum TrialAnalyzer {
         // The aimed phase starts after the last lift.
         let a = strokeStart
         let aimStart = a > o ? s[a - 1].position : startPos
-        let aimStartTime = a > o ? s[a].t - typicalInterval : s[o].t
+        let aimStartTime = a > o ? s[a].t - typicalInterval : startTime
         let aimDistance = aimStart.distance(to: target)
         guard aimDistance > 5, e > a + 1 else { return nil }
         let dir = (target - aimStart) / aimDistance
@@ -504,7 +519,7 @@ public enum ProfileFitter {
         if simFeatures.count >= 3 { sim = MotionMetrics(simFeatures) }
 
         if m.idRange < 1.5 { notes.append(.littleVariety) }
-        if m.fittsR2 < 0.3 { notes.append(.weakFitts(r2: m.fittsR2)) }
+        if m.fittsR2 < 0.1 { notes.append(.weakFitts(r2: m.fittsR2)) }  // per-movement R² of 0.1–0.4 is normal
         if !trials.contains(where: { $0.isLabeled }) { notes.append(.freeRecording) }
         var pinned = limits.filter { limit in
             let v = p[keyPath: limit.key]
