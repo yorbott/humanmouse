@@ -77,6 +77,9 @@ struct MoveView: View {
                     Stepper("Na \(Int(model.idleMinutes)) min zonder muis of toetsenbord",
                             value: $model.idleMinutes, in: 1...60, step: 1)
                         .disabled(!model.idleEnabled)
+                    Toggle("Doorgaan tijdens sluimer (houdt het scherm wakker)", isOn: $model.keepAwake)
+                        .disabled(!model.idleEnabled)
+                        .help("Uit: stopt zodra je scherm volgens je instellingen zou gaan sluimeren of de schermbeveiliging zou starten, zodat dat gewoon kan gebeuren. Aan: blijft bewegen, waardoor het scherm wakker blijft. Bij een vergrendeld scherm stopt het altijd.")
                     Text("Beweegt af en toe zoals iemand die achter de computer zit, over al je schermen, met het gekozen profiel en het gedrag hieronder. Stopt zodra je de muis of het toetsenbord aanraakt. Blijft werken als het venster dicht is; je bedient het dan via het icoon in de menubalk.")
                         .font(.caption)
                         .foregroundColor(.secondary)

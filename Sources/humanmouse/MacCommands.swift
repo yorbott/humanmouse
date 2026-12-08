@@ -74,15 +74,31 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
         print("idle mode: starts after \(Int(after)) s without mouse or keyboard input" + (options.clicks ? "" : ", never clicks") + ",")
         print("stops as soon as you use the mouse or keyboard. Ctrl-C to quit.")
         while true {
-            while UserActivity.secondsIdle() < after || ScreenWatch.shared.screenUnavailable() { sleep(2) }
+            let keepAwake = args.flags.contains("keep-awake")
+            while UserActivity.secondsIdle() < after || ScreenWatch.shared.screenLocked()
+                    || (!keepAwake && ScreenWatch.shared.screenResting()) { sleep(2) }
+            var deadline: Date? = nil
+            if !keepAwake, let timeout = ScreenWatch.restTimeout() {
+                deadline = Date().addingTimeInterval(max(0, timeout - UserActivity.secondsIdle()))
+            }
             print("no input for \(Int(after)) s: moving")
-            driver.shouldStop = { [weak driver] in (driver?.userIsBack() ?? false) || ScreenWatch.shared.screenUnavailable() }
+            driver.shouldStop = { [weak driver] in
+                (driver?.userIsBack() ?? false) || ScreenWatch.shared.screenLocked()
+                    || (!keepAwake && ScreenWatch.shared.screenResting()) || deadline.map { Date() >= $0 } ?? false
+            }
             do {
                 try IdleWander.run(driver: driver, session: session, options: options, style: .idle)
             } catch DriverError.userTookOver {
                 print("welcome back: stopped, waiting for inactivity again")
             } catch DriverError.cancelled {
-                print("welcome back: stopped, waiting for inactivity again")
+                if let d = deadline, Date() >= d {
+                    // Let the screen sleep; start again only after the user was back.
+                    print("the screen may sleep now: waiting until you are back")
+                    let rested = Date()
+                    while UserActivity.secondsIdle() >= Date().timeIntervalSince(rested) { sleep(2) }
+                } else {
+                    print("welcome back: stopped, waiting for inactivity again")
+                }
             }
         }
 

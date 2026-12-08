@@ -19,6 +19,8 @@ USAGE
         --clicks        really click (mostly left, sometimes right; never near menu bar or Dock)
         --middle-drag   sometimes hold the middle button while moving
         --scroll        now and then turn the scroll wheel
+        --keep-awake    idle: keep moving when the screen would sleep (keeps it awake);
+                        default: stop then, so the display can turn off
   humanmouse record [--seconds S] [--csv out.csv] [--svg out.svg]
                                       record your own mouse movement for comparison
   humanmouse check                    check (and request) the Accessibility permission

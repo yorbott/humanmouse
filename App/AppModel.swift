@@ -63,6 +63,14 @@ final class AppModel: ObservableObject {
         WanderOptions(stayInArea: stayInArea, clicks: allowClicks, middleDrag: allowMiddleDrag, scroll: allowScroll)
     }
 
+    /// Keep moving when the screen would go to sleep (which keeps it awake). Off: idle mode
+    /// stops when macOS would turn the display off or start the screen saver.
+    @Published var keepAwake = UserDefaults.standard.bool(forKey: "keepAwake") {
+        didSet { UserDefaults.standard.set(keepAwake, forKey: "keepAwake") }
+    }
+    /// When idle mode stopped to let the screen rest; it waits for the user before starting again.
+    private var restedAt: Date?
+
     /// Tempo and target size drift slowly around the slider values while moving.
     @Published var slowVariation = UserDefaults.standard.object(forKey: "slowVariation") as? Bool ?? true {
         didSet { UserDefaults.standard.set(slowVariation, forKey: "slowVariation") }
@@ -247,6 +255,7 @@ final class AppModel: ObservableObject {
         let profile = effectiveProfile
         let library = effectiveLibrary
         let varies = slowVariation
+        let keepAwake = self.keepAwake
         let guardOn = guardEnabled || idle
         let flag = stopFlag
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
@@ -255,7 +264,8 @@ final class AppModel: ObservableObject {
             if idle {
                 // Typing, or a click or scroll that is not our own, also means the user is back.
                 driver.shouldStop = { [weak driver] in
-                    flag.value || (driver?.userIsBack() ?? false) || ScreenWatch.shared.screenUnavailable()
+                    flag.value || (driver?.userIsBack() ?? false) || ScreenWatch.shared.screenLocked()
+                        || (!keepAwake && ScreenWatch.shared.screenResting())
                 }
             } else {
                 driver.shouldStop = { flag.value }
@@ -265,7 +275,8 @@ final class AppModel: ObservableObject {
             let progress: (String) -> Void = { text in
                 DispatchQueue.main.async { self?.status = text }
             }
-            var message = "\(title): klaar"
+            // Idle mode only returns normally when it stopped to let the screen sleep.
+            var message = idle ? "Automatisch bewegen gestopt: het scherm mag nu gaan sluimeren" : "\(title): klaar"
             do {
                 try work(driver, session, progress)
             } catch DriverError.cancelled {
@@ -318,16 +329,43 @@ final class AppModel: ObservableObject {
 
     private func checkIdle() {
         guard idleEnabled, !isRunning, !isRecording, !isCalibrating() else { return }
-        // Nobody sees a locked, sleeping or screen-saver screen: wait until it is back.
-        guard !ScreenWatch.shared.screenUnavailable() else { return }
+        // Never behind a locked screen; and, unless asked to keep it awake, not on a resting one.
+        guard !ScreenWatch.shared.screenLocked() else { return }
+        if !keepAwake && ScreenWatch.shared.screenResting() { return }
+        if let rested = restedAt {
+            // Stopped to let the screen sleep: only start again after the user was back.
+            guard UserActivity.secondsIdle() < Date().timeIntervalSince(rested) else { return }
+            restedAt = nil
+            return
+        }
         guard UserActivity.secondsIdle() >= idleMinutes * 60 else { return }
         refreshTrust()
         guard trusted else { return }
         let minutes = Int(idleMinutes)
         let options = wanderOptions
-        perform("Automatisch bewegen", idle: true) { driver, session, progress in
+        // Our own movement counts as activity for macOS, so the screen would never sleep.
+        // Unless asked to keep it awake, stop when macOS would have let it rest.
+        var deadline: Date? = nil
+        if !keepAwake, let timeout = ScreenWatch.restTimeout() {
+            let remaining = timeout - UserActivity.secondsIdle()
+            guard remaining > 5 else {
+                restedAt = Date()
+                return
+            }
+            deadline = Date().addingTimeInterval(remaining)
+        }
+        perform("Automatisch bewegen", idle: true) { [weak self] driver, session, progress in
             progress("Automatisch bewegen (\(minutes) min geen activiteit). Beweeg de muis of typ om te stoppen.")
-            try IdleWander.run(driver: driver, session: session, options: options, style: .idle)
+            if let deadline = deadline {
+                let previous = driver.shouldStop
+                driver.shouldStop = { previous?() == true || Date() >= deadline }
+            }
+            do {
+                try IdleWander.run(driver: driver, session: session, options: options, style: .idle)
+            } catch DriverError.cancelled where deadline.map({ Date() >= $0 }) ?? false {
+                DispatchQueue.main.async { self?.restedAt = Date() }
+                // Returning normally ends with the message below.
+            }
         }
     }
 

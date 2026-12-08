@@ -300,13 +300,14 @@ public enum UserActivity {
     }
 }
 
-/// Whether anyone can see the screen: not when it is locked, asleep or showing the
-/// screen saver. Idle mode waits then, instead of moving behind a locked screen.
+/// The state of the screen, for idle mode: locked, or resting (asleep or showing the
+/// screen saver), and after how long of inactivity macOS would let it rest.
 public final class ScreenWatch {
     public static let shared = ScreenWatch()
     private let lock = NSLock()
     private var checkedAt: UInt64 = 0
-    private var cached = false
+    private var cachedLocked = false
+    private var cachedAsleep = false
     private var saver = false
 
     /// Set from the screen saver's start/stop notifications (DistributedNotificationCenter).
@@ -315,25 +316,68 @@ public final class ScreenWatch {
         set { lock.lock(); saver = newValue; checkedAt = 0; lock.unlock() }
     }
 
-    /// Checked at most twice a second, so it is cheap to call on every sample.
-    public func screenUnavailable() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
+    private func refresh() {
         let now = DispatchTime.now().uptimeNanoseconds
+        // Checked at most twice a second, so it is cheap to call on every sample.
         if checkedAt == 0 || now - checkedAt > 500_000_000 {
             checkedAt = now
-            cached = saver || ScreenWatch.lockedOrAsleep()
+            cachedAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            cachedLocked = false
+            if let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+               let locked = session["CGSSessionScreenIsLocked"] as? Bool {
+                cachedLocked = locked
+            }
         }
-        return cached
     }
 
-    private static func lockedOrAsleep() -> Bool {
-        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return true }
-        if let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-           let locked = session["CGSSessionScreenIsLocked"] as? Bool, locked {
-            return true
+    /// The screen is locked: idle mode never moves then.
+    public func screenLocked() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        refresh()
+        return cachedLocked
+    }
+
+    /// The display sleeps or the screen saver runs.
+    public func screenResting() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        refresh()
+        return cachedAsleep || saver
+    }
+
+    /// Seconds of inactivity after which macOS turns the display off or starts the screen
+    /// saver, whichever comes first; nil when neither is set.
+    public static func restTimeout() -> Double? {
+        var timeouts: [Double] = []
+        // "displaysleep 10" in the active power settings (minutes, 0 = never).
+        if let text = run("/usr/bin/pmset", ["-g"]) {
+            for line in text.split(separator: "\n") {
+                let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+                if parts.count >= 2, parts[0] == "displaysleep", let minutes = Double(parts[1]), minutes > 0 {
+                    timeouts.append(minutes * 60)
+                }
+            }
         }
-        return false
+        // The screen saver's idle time (seconds, 0 = never).
+        if let text = run("/usr/bin/defaults", ["-currentHost", "read", "com.apple.screensaver", "idleTime"]),
+           let seconds = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), seconds > 0 {
+            timeouts.append(seconds)
+        }
+        return timeouts.min()
+    }
+
+    private static func run(_ path: String, _ arguments: [String]) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return process.terminationStatus == 0 ? String(data: data, encoding: .utf8) : nil
     }
 }
 
