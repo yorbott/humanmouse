@@ -16,6 +16,10 @@ jobs:
         run: swift test
       - name: Build universal binary
         run: make universal
+      - name: Build without SwiftPM (fallback route)
+        run: |
+          make build-swiftc
+          ./.build/swiftc/humanmouse simulate 0 0 800 300 --runs 2 --seed 1
       - name: Check both architectures are present
         run: lipo -archs dist/humanmouse | grep -q x86_64 && lipo -archs dist/humanmouse | grep -q arm64
       - name: Smoke test (simulation only, no cursor movement)
@@ -30,9 +34,18 @@ jobs:
             example.svg
 
   linux:
-    name: Linux (portable motion core)
+    name: Linux, Swift ${{ matrix.swift }} (portable motion core)
     runs-on: ubuntu-latest
-    container: swift:5.10
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["5.7", "5.10"]
+    container: swift:${{ matrix.swift }}
     steps:
       - uses: actions/checkout@v4
       - run: swift test
+      - name: Build without SwiftPM (fallback route)
+        run: |
+          apt-get update -qq && apt-get install -y -qq make >/dev/null
+          make build-swiftc
+          ./.build/swiftc/humanmouse simulate 0 0 800 300 --runs 2 --seed 1

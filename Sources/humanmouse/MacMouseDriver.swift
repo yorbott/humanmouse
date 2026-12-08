@@ -2,7 +2,9 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
-import HumanMotion
+#if SWIFT_PACKAGE
+import HumanMotion  // separate module under SwiftPM; same module with `make build-swiftc`
+#endif
 
 enum DriverError: Error, CustomStringConvertible {
     case notTrusted

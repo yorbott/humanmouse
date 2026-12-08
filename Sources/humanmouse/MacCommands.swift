@@ -1,7 +1,9 @@
 #if os(macOS)
 import CoreGraphics
 import Foundation
-import HumanMotion
+#if SWIFT_PACKAGE
+import HumanMotion  // separate module under SwiftPM; same module with `make build-swiftc`
+#endif
 
 func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession) throws {
     if command == "check" {

@@ -1,5 +1,7 @@
 import Foundation
-import HumanMotion
+#if SWIFT_PACKAGE
+import HumanMotion  // separate module under SwiftPM; same module with `make build-swiftc`
+#endif
 
 let usage = """
 humanmouse — human-like mouse movement for macOS (Intel and Apple Silicon)
