@@ -109,6 +109,7 @@ final class AppModel: ObservableObject {
 
     private let stopFlag = StopFlag()
     private var idleTimer: Timer?
+    private var activityToken: NSObjectProtocol?
     private var statusBar: StatusBarController?
     private var mainWindow: NSWindow?
 
@@ -228,6 +229,7 @@ final class AppModel: ObservableObject {
         }
         guard !isRunning else { return }
         isRunning = true
+        updateActivity()
         idleActive = idle
         status = "\(title)…"
         stopFlag.value = false
@@ -264,6 +266,7 @@ final class AppModel: ObservableObject {
             driver.releaseHeldButton()
             DispatchQueue.main.async {
                 self?.isRunning = false
+                self?.updateActivity()
                 self?.idleActive = false
                 self?.status = message
             }
@@ -275,13 +278,30 @@ final class AppModel: ObservableObject {
     private func updateIdleWatcher() {
         idleTimer?.invalidate()
         idleTimer = nil
+        updateActivity()
         guard idleEnabled else {
             if idleActive { stop() }
             return
         }
         let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.checkIdle() }
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         idleTimer = timer
+    }
+
+    /// Keeps macOS from putting the app in App Nap while it has work to do. Without this,
+    /// once the window is out of sight (another desktop, minimised, behind other windows),
+    /// the idle check is throttled to minutes and playback timing gets choppy.
+    private func updateActivity() {
+        let needed = idleEnabled || isRunning
+        if needed && activityToken == nil {
+            activityToken = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "HumanMouse: inactiviteit bewaken en bewegingen precies op tijd afspelen")
+        } else if !needed, let token = activityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            activityToken = nil
+        }
     }
 
     private func checkIdle() {

@@ -108,6 +108,18 @@ final class HumanMotionTests: XCTestCase {
         XCTAssertLessThan(maxDev, 3)
     }
 
+    func testCursorIsPerfectlyStillAfterArriving() {
+        let session = MotionSession(seed: 5)
+        let move = session.move(from: Vec2(100, 100), to: Vec2(800, 400), targetWidth: 30)
+        let end = move.last!.position
+        // A short fade as the hand stops, then nothing: no tremor, no drift.
+        let rest = session.hover(at: end, duration: 2)
+        let settled = rest.filter { $0.t > 0.3 }.map { $0.position }
+        XCTAssertFalse(settled.isEmpty)
+        XCTAssertTrue(settled.allSatisfy { $0.distance(to: settled[0]) < 0.05 }, "no jiggle at rest")
+        XCTAssertLessThan(rest[0].position.distance(to: end), 1, "no jump when the pause starts")
+    }
+
     func testCSVRoundTrip() {
         let samples = MotionSession(seed: 11).move(from: .zero, to: Vec2(300, 200))
         let decoded = TrajectoryCSV.decode(TrajectoryCSV.encode(samples))

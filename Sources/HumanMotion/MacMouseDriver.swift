@@ -274,10 +274,15 @@ public enum UserActivity {
         types.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
     }
 
-    /// Seconds since the last keyboard, click, scroll or pointer movement.
+    /// Seconds since the last keyboard, click, scroll, pointer movement or trackpad gesture.
     public static func secondsIdle() -> Double {
-        secondsSince([.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
-                      .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown, .flagsChanged])
+        // 29 is NSEvent.EventType.gesture: swipes and pinches on the trackpad (for example
+        // switching desktops with three fingers) count as activity too.
+        var types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                                    .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
+                                    .keyDown, .flagsChanged]
+        if let gesture = CGEventType(rawValue: 29) { types.append(gesture) }
+        return secondsSince(types)
     }
 
     /// Seconds since input that idle mode never produces itself (keys, clicks, scrolling),
