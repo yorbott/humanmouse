@@ -173,7 +173,7 @@ struct MenuBarPanel: View {
             Toggle(isOn: $model.idleEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Automatisch bewegen")
-                    Text("Bij inactiviteit, stopt zodra jij iets doet")
+                    Text(model.hotKeyAvailable ? "Bij inactiviteit · aan/uit met \(HotKey.display)" : "Bij inactiviteit, stopt zodra jij iets doet")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

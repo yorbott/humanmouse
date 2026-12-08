@@ -50,8 +50,8 @@ public func installInterruptHandler() {
 /// Posts trajectories as real HID-level mouse events with precise timing.
 public final class MacMouseDriver {
     private let source: CGEventSource?
-    private let backingScale: Double
-    private let desktop: CGRect
+    /// Every display with its own pixel density (a Retina laptop next to a 1× monitor).
+    private let displays: [(bounds: CGRect, scale: Double)]
     public private(set) var lastPosted: CGPoint
     private var heldButton: CGMouseButton? = nil {
         didSet { heldButtonForSignal = heldButton }
@@ -68,8 +68,7 @@ public final class MacMouseDriver {
         // Share button/modifier state with the real HID input, so clicks and drags
         // combine correctly with whatever the user is holding.
         source = CGEventSource(stateID: .hidSystemState)
-        backingScale = MacMouseDriver.mainBackingScale()
-        desktop = MacMouseDriver.desktopBounds()
+        displays = MacMouseDriver.displaysWithScale()
         lastPosted = MacMouseDriver.currentLocation()
     }
 
@@ -87,6 +86,22 @@ public final class MacMouseDriver {
     public static func mainBackingScale() -> Double {
         guard let mode = CGDisplayCopyDisplayMode(CGMainDisplayID()), mode.width > 0 else { return 1 }
         return max(1, Double(mode.pixelWidth) / Double(mode.width))
+    }
+
+    /// Bounds and backing scale (pixels per point) of every active display.
+    public static func displaysWithScale() -> [(bounds: CGRect, scale: Double)] {
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success, count > 0 else {
+            return [(mainDisplayBounds(), mainBackingScale())]
+        }
+        return ids.prefix(Int(count)).map { id in
+            var scale = 1.0
+            if let mode = CGDisplayCopyDisplayMode(id), mode.width > 0 {
+                scale = max(1, Double(mode.pixelWidth) / Double(mode.width))
+            }
+            return (CGDisplayBounds(id), scale)
+        }
     }
 
     public static func mainDisplayBounds() -> CGRect {
@@ -200,14 +215,21 @@ public final class MacMouseDriver {
 
     // MARK: Internals
 
-    /// Snap to the physical pixel grid and keep the cursor on the desktop.
+    /// Keep the cursor on a display (never in the gap between displays of different sizes)
+    /// and snap it to the pixel grid of that display.
     private func snap(_ v: Vec2) -> CGPoint {
-        var x = (v.x * backingScale).rounded() / backingScale
-        var y = (v.y * backingScale).rounded() / backingScale
-        if !desktop.isNull {
-            x = min(max(x, Double(desktop.minX)), Double(desktop.maxX) - 1)
-            y = min(max(y, Double(desktop.minY)), Double(desktop.maxY) - 1)
+        guard !displays.isEmpty else { return CGPoint(x: v.x, y: v.y) }
+        func distance(_ r: CGRect) -> Double {
+            let dx = max(Double(r.minX) - v.x, 0, v.x - Double(r.maxX))
+            let dy = max(Double(r.minY) - v.y, 0, v.y - Double(r.maxY))
+            return hypot(dx, dy)
         }
+        let display = displays.min { distance($0.bounds) < distance($1.bounds) }!
+        let r = display.bounds, scale = display.scale
+        var x = min(max(v.x, Double(r.minX)), Double(r.maxX) - 1)
+        var y = min(max(v.y, Double(r.minY)), Double(r.maxY) - 1)
+        x = (x * scale).rounded() / scale
+        y = (y * scale).rounded() / scale
         return CGPoint(x: x, y: y)
     }
 

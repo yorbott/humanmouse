@@ -68,6 +68,17 @@ final class AppModel: ObservableObject {
     @Published var keepAwake = UserDefaults.standard.bool(forKey: "keepAwake") {
         didSet { UserDefaults.standard.set(keepAwake, forKey: "keepAwake") }
     }
+    /// Start hidden in the menu bar when you log in.
+    @Published var startAtLogin = LoginItem.isEnabled {
+        didSet {
+            guard startAtLogin != oldValue else { return }
+            do {
+                try LoginItem.setEnabled(startAtLogin)
+            } catch {
+                status = "Starten bij inloggen instellen mislukt: \(error.localizedDescription)"
+            }
+        }
+    }
     /// When idle mode stopped to let the screen rest; it waits for the user before starting again.
     private var restedAt: Date?
 
@@ -126,6 +137,9 @@ final class AppModel: ObservableObject {
     private var idleTimer: Timer?
     private var activityToken: NSObjectProtocol?
     private var statusBar: StatusBarController?
+    private var hotKey: HotKey?
+    /// Whether the system-wide shortcut could be registered (another app may own it).
+    @Published private(set) var hotKeyAvailable = false
     private var mainWindow: NSWindow?
 
     init() {
@@ -137,6 +151,8 @@ final class AppModel: ObservableObject {
             ScreenWatch.shared.screensaverRunning = false
         }
         updateIdleWatcher()
+        // Keep the login item pointing at this copy of the app, wherever it is now.
+        if startAtLogin { try? LoginItem.write() }
     }
     private var freeRecorder: MouseRecorder?
     private var freeStarted = Date()
@@ -378,6 +394,18 @@ final class AppModel: ObservableObject {
     func installStatusItem() {
         applyAppIcon()
         if statusBar == nil { statusBar = StatusBarController(model: self) }
+        if hotKey == nil {
+            hotKey = HotKey { [weak self] in self?.toggleIdleFromShortcut() }
+            hotKeyAvailable = hotKey != nil
+        }
+    }
+
+    /// ⌃⌥⌘I: automatic movement on or off, with a sound, since the window is often hidden.
+    func toggleIdleFromShortcut() {
+        idleEnabled.toggle()
+        if !idleEnabled && isRunning { stop() }
+        NSSound(named: idleEnabled ? "Tink" : "Pop")?.play()
+        status = idleEnabled ? "Automatisch bewegen staat aan (\(HotKey.display))" : "Automatisch bewegen staat uit (\(HotKey.display))"
     }
 
     /// Sets the Dock icon from the bundled icon file. The Dock normally reads it from
@@ -392,7 +420,12 @@ final class AppModel: ObservableObject {
     func attach(window: NSWindow) {
         guard mainWindow !== window else { return }
         window.isReleasedWhenClosed = false
+        let first = mainWindow == nil
         mainWindow = window
+        if first && LoginItem.launchedAtLogin {
+            // Started at login: stay out of the way, in the menu bar.
+            DispatchQueue.main.async { window.orderOut(nil) }
+        }
     }
 
     func showMainWindow() {

@@ -67,6 +67,12 @@ struct MoveView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Toggle("Beweeg automatisch als ik niet actief ben", isOn: $model.idleEnabled)
+                        if model.hotKeyAvailable {
+                            Text(HotKey.display)
+                                .font(.caption.monospaced())
+                                .foregroundColor(.secondary)
+                                .help("Sneltoets: zet automatisch bewegen aan of uit, vanuit elke app")
+                        }
                         Spacer()
                         if model.idleActive {
                             Label("Nu actief", systemImage: "circle.fill")
@@ -80,6 +86,8 @@ struct MoveView: View {
                     Toggle("Doorgaan tijdens sluimer (houdt het scherm wakker)", isOn: $model.keepAwake)
                         .disabled(!model.idleEnabled)
                         .help("Uit: stopt zodra je scherm volgens je instellingen zou gaan sluimeren of de schermbeveiliging zou starten, zodat dat gewoon kan gebeuren. Aan: blijft bewegen, waardoor het scherm wakker blijft. Bij een vergrendeld scherm stopt het altijd.")
+                    Toggle("Start bij inloggen (verborgen, in de menubalk)", isOn: $model.startAtLogin)
+                        .help("Opent HumanMouse als je inlogt, zonder venster. Het venster open je via het icoon in de menubalk.")
                     Text("Beweegt af en toe zoals iemand die achter de computer zit, over al je schermen, met het gekozen profiel en het gedrag hieronder. Stopt zodra je de muis of het toetsenbord aanraakt. Blijft werken als het venster dicht is; je bedient het dan via het icoon in de menubalk.")
                         .font(.caption)
                         .foregroundColor(.secondary)

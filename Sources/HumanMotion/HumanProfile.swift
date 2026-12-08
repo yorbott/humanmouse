@@ -285,7 +285,6 @@ public enum ProfileStore {
     /// Adds movements to the saved ones (skipping any already saved) and keeps the most
     /// recent `limit`. Calibrating a few times therefore builds a richer library.
     @discardableResult
-    @discardableResult
     public static func addToPersonalRecording(_ trials: [Trial], habits: InputHabits? = nil, source: String,
                                               limit: Int = 800) throws -> TrialRecording {
         let saved = try? TrialRecording.load(from: personalRecordingURL)
