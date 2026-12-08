@@ -16,6 +16,9 @@ struct ContentView: View {
                 NavigationLink(destination: AnalysisView(), tag: SidebarSection.analyse, selection: $model.section) {
                     Label("Analyse", systemImage: "waveform.path.ecg")
                 }
+                NavigationLink(destination: BlindTestView(), tag: SidebarSection.blindTest, selection: $model.section) {
+                    Label("Echt of nep", systemImage: "questionmark.square.dashed")
+                }
             }
             .listStyle(.sidebar)
             .frame(minWidth: 180)

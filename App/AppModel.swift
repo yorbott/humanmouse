@@ -3,7 +3,7 @@ import CoreGraphics
 import SwiftUI
 
 enum SidebarSection: Hashable {
-    case move, calibrate, analyse
+    case move, calibrate, analyse, blindTest
 }
 
 enum ProfileChoice: String, CaseIterable, Identifiable {
