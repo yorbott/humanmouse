@@ -168,7 +168,7 @@ final class OrganicMotionTests: XCTestCase {
 
     func testSlowVariationDriftsSlowlyAndStaysBounded() {
         var rng = HumanRNG(seed: 20)
-        var v = SlowVariation()
+        var v = SlowVariation(paceSD: 0)  // constant pace: checked separately below
         var tempos: [Double] = []
         var biggestJump = 0.0
         for _ in 0..<3000 {
