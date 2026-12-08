@@ -47,6 +47,14 @@ make universal
 
 Die komt in `dist/humanmouse`. De CI bouwt hem ook bij elke push en zet hem als artifact bij de GitHub Actions-run.
 
+Faalt `make build` met *"no such module 'PackageDescription'"*? Dan is het pakketsysteem van Swift (SwiftPM) op je Mac stuk, maar de compiler zelf werkt wel. Bouw dan zonder SwiftPM:
+
+```bash
+make build-swiftc
+```
+
+Het programma komt dan in `.build/swiftc/humanmouse`. De app (`make app`) gebruikt SwiftPM sowieso niet.
+
 ### Toestemming
 
 macOS laat alleen programma's met **Toegankelijkheid**-toestemming de muis besturen:
@@ -85,31 +93,46 @@ Coördinaten zijn macOS-schermpunten, met (0, 0) linksboven op het hoofdscherm.
 
 **Veiligheid:** zodra je zelf de muis beweegt, stopt het afspelen. Ctrl-C laat ook altijd een ingedrukte knop los.
 
-## Vergelijken met je eigen hand
+## De app
 
-Hiermee controleer je of het echt overtuigend is.
+```bash
+make app && open dist/HumanMouse.app
+```
 
-1. Neem je eigen bewegingen op:
+De app heeft drie onderdelen:
 
-   ```bash
-   humanmouse record --seconds 10 --csv echt.csv --svg echt.svg
-   ```
+- **Bewegen:** kies een profiel, stel tempo en doelgrootte in, bekijk een live voorbeeld en start een demo, of beweeg/klik naar een punt (aan te wijzen met de cursor).
+- **Kalibreren:** een korte oefening (40 doelen, ongeveer 1 minuut) die jouw manier van bewegen leert.
+- **Analyse:** vergelijkt jouw bewegingen met nagebootste. Opslaan als *Mijn profiel* maakt het profiel beschikbaar in de app en in de CLI (`--profile mine`).
 
-2. Genereer een vergelijkbare beweging:
+Elke keer dat je de app opnieuw bouwt, moet je de Toegankelijkheid-toestemming opnieuw aanzetten. De app is namelijk niet officieel ondertekend, dus macOS ziet een nieuwe build als een ander programma.
 
-   ```bash
-   humanmouse simulate 120 620 1100 180 --runs 8 --svg nep.svg --csv nep.csv
-   ```
+## Je eigen bewegingen leren en nabootsen
 
-3. Vergelijk de kinematica:
+1. **Gegevens verzamelen.** Kies een van deze drie:
+   - **Kalibreren** in de app (aanbevolen). De doelen en hun grootte zijn bekend, dus ook je nauwkeurigheid, je pauze vóór een klik en je klikduur worden gemeten.
+   - **Vrije opname** in de app: hij neemt op terwijl je je Mac gewoon gebruikt.
+   - **Opname via de terminal:**
 
-   ```bash
-   humanmouse stats echt.csv nep.csv
-   ```
+     ```bash
+     humanmouse record --seconds 120 --csv echt.csv
+     ```
 
-De SVG toont links de baan (één punt per muisrapport, dus grotere afstand tussen punten betekent sneller) en rechts het snelheidsprofiel. `stats` geeft duur, rechtheid, topsnelheid, het moment van de topsnelheid en het aantal submovements.
+     Daarna leer je het profiel met:
 
-Past het niet bij jouw stijl? Alle parameters staan met uitleg in [`HumanProfile.swift`](Sources/HumanMotion/HumanProfile.swift).
+     ```bash
+     humanmouse learn echt.csv
+     ```
+
+2. **Meten.** Per beweging meet HumanMouse onder meer de bewegingstijd tegenover de moeilijkheid (Fitts), waar de topsnelheid valt, hoe ver de eerste slag te kort of te lang uitkomt, de kromming, het aantal correctieslagen, de meetfrequentie van je muis en je klikritme.
+3. **Schatten.** HumanMouse begint met directe schattingen en simuleert dan precies dezelfde bewegingen (zelfde start, doel en grootte). Elke parameter wordt bijgesteld tot de nagebootste bewegingen, gemeten met exact dezelfde code, dezelfde statistieken hebben als die van jou.
+4. **Vergelijken.** Je krijgt een tabel *jij tegenover nagebootst*, een Fitts-grafiek en dezelfde bewegingen naast elkaar getekend.
+
+Daarna gebruik je het profiel zo:
+
+```bash
+humanmouse demo --profile mine
+```
 
 ## Structuur
 
@@ -119,7 +142,10 @@ Sources/HumanMotion/      puur bewegingsmodel (portable, getest)
   MotorNoise.swift          tremor, drift, signaalafhankelijke ruis
   MotionSession.swift       sampling op de rapportagefrequentie, hover, kliktiming
   HumanProfile.swift        alle parameters en presets
-Sources/humanmouse/       CLI + macOS CGEvent-driver
+  MotionLearning.swift      meten, profiel schatten, vergelijken
+  MacMouseDriver.swift      CGEvent-driver en recorder (alleen macOS)
+Sources/humanmouse/       CLI
+App/                      SwiftUI-app (make app)
 Tests/HumanMotionTests/   unit tests
 ```
 
