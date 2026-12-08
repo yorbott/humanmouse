@@ -21,6 +21,8 @@ final class BlindTestModel: ObservableObject {
     @Published private(set) var finished = false
     @Published private(set) var message: String?
     @Published private(set) var playStart = Date()
+    /// Right or wrong per answered round, for the progress dots.
+    @Published private(set) var answers: [Bool] = []
     let total = 10
 
     private var trials: [Trial] = []
@@ -43,6 +45,7 @@ final class BlindTestModel: ObservableObject {
         message = nil
         number = 0
         correct = 0
+        answers = []
         finished = false
         next()
     }
@@ -73,6 +76,7 @@ final class BlindTestModel: ObservableObject {
         let right = aIsReal == r.realIsA
         if right { correct += 1 }
         lastAnswerRight = right
+        answers.append(right)
     }
 
     func replay() {
@@ -101,11 +105,11 @@ final class BlindTestModel: ObservableObject {
     var verdict: String {
         switch correct {
         case 0...7:
-            return "Niet betrouwbaar te onderscheiden: bij gokken heb je gemiddeld 5 van de 10 goed. De nabootsing is overtuigend."
+            return "Bij gokken heb je gemiddeld 5 van de 10 goed. De nabootsing is overtuigend."
         case 8:
-            return "Twijfelachtig: misschien zie je iets, misschien was het geluk. Doe de test nog eens."
+            return "Misschien zie je iets, misschien was het geluk. Doe de test nog eens."
         default:
-            return "Je ziet het verschil. Vertel me waaraan, dan kan ik het verbeteren."
+            return "Waaraan zag je het? Met die informatie kan de nabootsing beter worden."
         }
     }
 }
@@ -116,79 +120,138 @@ struct BlindTestView: View {
     @State private var slowMotion = false
 
     var body: some View {
-        Page {
-            PageHeader(title: "Echt of nep",
-                       subtitle: "Een echte beweging van jou en een nagebootste, in willekeurige volgorde. Welke is echt? Rond 5 van de 10 goed betekent: niet te onderscheiden.")
-
-            HStack(spacing: 14) {
-                if test.round != nil {
-                    Text("Ronde \(test.number) van \(test.total)")
-                        .monospacedDigit()
-                    Text("\(test.correct) goed")
-                        .foregroundColor(.secondary)
-                        .monospacedDigit()
-                }
-                Spacer()
-                Toggle("Vertraagd (½×)", isOn: $slowMotion)
-                Button(test.round == nil ? "Start test" : "Opnieuw beginnen") { test.start(app: model) }
-                    .buttonStyle(.borderedProminent)
-            }
-
+        Page("Echt of nep", subtitle: "Zie jij welke beweging echt is?") {
             if let message = test.message {
-                Label(message, systemImage: "info.circle")
-                    .foregroundColor(.secondary)
+                Callout(symbol: "info.circle.fill", color: .blue, text: message)
             }
 
             if let r = test.round {
-                let bounds = ReplayPlot.bounds(r.a, r.b, target: r.target, width: r.width)
-                HStack(spacing: 14) {
-                    panel("A", samples: r.a, round: r, bounds: bounds, isReal: r.realIsA)
-                    panel("B", samples: r.b, round: r, bounds: bounds, isReal: !r.realIsA)
-                }
-                HStack(spacing: 10) {
-                    Button("Speel opnieuw") { test.replay() }
-                    Spacer()
-                    if let right = test.lastAnswerRight {
-                        Label(right ? "Goed!" : "Mis.", systemImage: right ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundColor(right ? .green : .red)
-                        Text("\(r.realIsA ? "A" : "B") was echt.")
-                        Button(test.number < test.total ? "Volgende" : "Uitslag") { test.next() }
-                            .buttonStyle(.borderedProminent)
-                            .keyboardShortcut(.defaultAction)
-                    } else {
-                        Button("A is echt") { test.answer(aIsReal: true) }
-                        Button("B is echt") { test.answer(aIsReal: false) }
-                    }
-                }
+                roundView(r)
             } else if test.finished {
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("\(test.correct) van de \(test.total) goed")
-                            .font(.title2.bold())
-                        Text(test.verdict)
-                            .fixedSize(horizontal: false, vertical: true)
+                resultView
+            } else {
+                EmptyState(symbol: "eye", title: "Echt of nep",
+                           message: "Je ziet steeds twee keer dezelfde beweging: één echte van jou en één nagebootste, in willekeurige volgorde. Rond 5 van de 10 goed betekent dat ze niet uit elkaar te houden zijn.") {
+                    Button(action: { test.start(app: model) }) {
+                        Text("Start test").frame(minWidth: 100)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
                 }
-            } else if test.message == nil {
-                Text("Druk op Start test. De bewegingen komen uit je opgeslagen bewegingen; de nagebootste wordt steeds gemaakt zonder de echte als voorbeeld.")
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Toggle(isOn: $slowMotion) {
+                    Label("Vertraagd", systemImage: "tortoise")
+                }
+                .toggleStyle(.button)
+                .help("Speel de bewegingen op halve snelheid af")
+                if test.round != nil || test.finished {
+                    Button(action: { test.start(app: model) }) {
+                        Label("Opnieuw beginnen", systemImage: "arrow.counterclockwise")
+                    }
+                    .help("Begin een nieuwe test van 10 rondes")
+                }
             }
         }
     }
 
+    // MARK: A round
+
+    @ViewBuilder
+    private func roundView(_ r: BlindTestModel.Round) -> some View {
+        HStack(spacing: 14) {
+            Text("Ronde \(test.number) van \(test.total)")
+                .font(.headline)
+                .monospacedDigit()
+            progressDots
+            Spacer()
+            Button(action: { test.replay() }) {
+                Label("Speel opnieuw", systemImage: "play.circle")
+            }
+            .keyboardShortcut(" ", modifiers: [])
+            .help("Speel beide bewegingen opnieuw af (spatie)")
+        }
+
+        let bounds = ReplayPlot.bounds(r.a, r.b, target: r.target, width: r.width)
+        HStack(spacing: 14) {
+            panel("A", samples: r.a, round: r, bounds: bounds, isReal: r.realIsA)
+            panel("B", samples: r.b, round: r, bounds: bounds, isReal: !r.realIsA)
+        }
+
+        HStack(spacing: 12) {
+            if let right = test.lastAnswerRight {
+                Image(systemName: right ? "checkmark.circle.fill" : "xmark.circle.fill")
+                    .font(.title2)
+                    .foregroundColor(right ? .green : .red)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(right ? "Goed gezien" : "Mis").font(.headline)
+                    Text("\(r.realIsA ? "A" : "B") was de echte beweging.")
+                        .font(.callout)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Button(action: { test.next() }) {
+                    Text(test.number < test.total ? "Volgende" : "Bekijk uitslag").frame(minWidth: 110)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+            } else {
+                Text("Welke is echt?")
+                    .font(.headline)
+                Spacer()
+                answerButton("A")
+                answerButton("B")
+            }
+        }
+        .padding(14)
+        .card()
+    }
+
+    private func answerButton(_ name: String) -> some View {
+        Button(action: { test.answer(aIsReal: name == "A") }) {
+            HStack(spacing: 8) {
+                Text("\(name) is echt")
+                KeyCaps(keys: name)
+            }
+            .frame(minWidth: 110)
+        }
+        .controlSize(.large)
+        .keyboardShortcut(KeyEquivalent(Character(name.lowercased())), modifiers: [])
+    }
+
+    private var progressDots: some View {
+        HStack(spacing: 5) {
+            ForEach(0..<test.total, id: \.self) { i in
+                Circle()
+                    .fill(i < test.answers.count ? (test.answers[i] ? Color.green : Color.red)
+                          : i == test.answers.count ? Color.accentColor : Color.primary.opacity(0.15))
+                    .frame(width: 7, height: 7)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: test.answers.count)
+    }
+
     private func panel(_ name: String, samples: [TrajectorySample], round: BlindTestModel.Round,
                        bounds: CGRect, isReal: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(name).font(.headline)
-                if test.lastAnswerRight != nil {
-                    Text(isReal ? "echt" : "nagebootst")
-                        .font(.caption)
+        let answered = test.lastAnswerRight != nil
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(name)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(answered ? (isReal ? Color.accentColor : Color.orange) : Color.secondary))
+                if answered {
+                    Text(isReal ? "Echt" : "Nagebootst")
+                        .font(.callout.weight(.medium))
                         .foregroundColor(isReal ? .accentColor : .orange)
+                        .transition(.opacity)
                 }
+                Spacer()
             }
             TimelineView(.animation) { context in
                 let elapsed = context.date.timeIntervalSince(test.playStart) * (slowMotion ? 0.5 : 1)
@@ -197,6 +260,56 @@ struct BlindTestView: View {
             }
             .frame(height: 300)
         }
+        .padding(12)
+        .card()
+        .animation(.easeInOut(duration: 0.2), value: answered)
+    }
+
+    // MARK: Result
+
+    private var resultView: some View {
+        HStack(spacing: 28) {
+            ZStack {
+                Circle().stroke(Color.primary.opacity(0.08), lineWidth: 12)
+                Circle()
+                    .trim(from: 0, to: CGFloat(test.correct) / CGFloat(test.total))
+                    .stroke(resultColor, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                VStack(spacing: 0) {
+                    Text("\(test.correct)")
+                        .font(.system(size: 40, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Text("van \(test.total)")
+                        .font(.callout)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .frame(width: 130, height: 130)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(resultTitle).font(.title2.weight(.semibold))
+                Text(test.verdict)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: { test.start(app: model) }) {
+                    Text("Nog een keer").frame(minWidth: 100)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .card()
+    }
+
+    private var resultColor: Color {
+        test.correct <= 7 ? .green : test.correct == 8 ? .orange : .red
+    }
+
+    private var resultTitle: String {
+        test.correct <= 7 ? "Niet te onderscheiden" : test.correct == 8 ? "Twijfelachtig" : "Je ziet het verschil"
     }
 }
 
@@ -250,7 +363,6 @@ struct ReplayPlot: View {
             context.fill(Path(ellipseIn: dot), with: .color(Color.accentColor))
             context.stroke(Path(ellipseIn: dot), with: .color(.white), lineWidth: 1.5)
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.textBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(NSColor.separatorColor)))
+        .modifier(PlotBackground())
     }
 }

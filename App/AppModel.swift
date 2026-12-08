@@ -428,6 +428,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// HumanMouse › Instellingen…, also from the menu bar panel.
+    func openSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        if #available(macOS 13, *) {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        } else {
+            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+        }
+    }
+
     func showMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
         if let window = mainWindow {

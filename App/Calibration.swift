@@ -211,29 +211,22 @@ struct CoverageGrid: View {
 struct CalibrationView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var cal: CalibrationModel
+    @State private var showCoverage = false
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 14) {
-                PageHeader(title: "Kalibreren",
-                           subtitle: "Klik de blauwe stippen zo snel en nauwkeurig aan als je normaal zou doen. Daarna leert HumanMouse jouw stijl.")
-                controls
-            }
-            .padding([.horizontal, .top], 24)
-            .padding(.bottom, 14)
+            controls
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
 
             GeometryReader { geo in
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10).fill(Color(NSColor.textBackgroundColor))
-                    RoundedRectangle(cornerRadius: 10).stroke(Color(NSColor.separatorColor))
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor))
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08))
                     if let t = cal.target {
-                        Circle()
-                            .fill(Color.accentColor)
-                            .frame(width: t.diameter, height: t.diameter)
-                            .position(t.center)
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 3, height: 3)
+                        TargetDot(diameter: t.diameter)
                             .position(t.center)
                     } else {
                         placeholder
@@ -248,10 +241,19 @@ struct CalibrationView: View {
                 .onAppear { cal.resize(geo.size) }
                 .onChange(of: geo.size) { size in cal.resize(size) }
             }
-            .padding([.horizontal, .bottom], 24)
+            .padding([.horizontal, .bottom], 20)
 
-            Divider()
             StatusBar()
+        }
+        .navigationTitle("Kalibreren")
+        .navigationSubtitle("Klik de stippen zoals je normaal zou doen")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: { NSApp.keyWindow?.toggleFullScreen(nil) }) {
+                    Label("Volledig scherm", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .help("Volledig scherm: de afstanden lijken dan het meest op je echte gebruik")
+            }
         }
     }
 
@@ -260,49 +262,62 @@ struct CalibrationView: View {
         switch cal.phase {
         case .running:
             HStack(spacing: 14) {
-                ProgressView(value: cal.progress)
-                    .frame(maxWidth: 320)
                 Text("\(cal.completed) van \(cal.total)")
+                    .font(.callout.weight(.medium))
                     .monospacedDigit()
+                ProgressView(value: cal.progress)
                 if cal.misses > 0 {
-                    Text("\(cal.misses) gemist").foregroundColor(.secondary)
+                    Text("\(cal.misses) gemist")
+                        .font(.callout)
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
                 }
-                Spacer()
-                Button("Annuleren") { cal.cancel() }
+                Button("Annuleer") { cal.cancel() }
             }
+            .frame(height: 30)
         case .analysing:
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
                 Text("Je bewegingen worden geanalyseerd en nagebootst…")
+                    .font(.callout)
                 Spacer()
             }
+            .frame(height: 30)
         default:
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
-                    Stepper("Aantal doelen: \(cal.total)", value: $cal.total, in: 20...120, step: 10)
-                        .frame(maxWidth: 220)
-                    Text("ongeveer \(max(1, cal.total / 40)) min")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 18) {
+                    Stepper("\(cal.total) doelen", value: $cal.total, in: 20...120, step: 10)
+                        .monospacedDigit()
+                        .fixedSize()
+                    Text("± \(max(1, cal.total / 40)) min")
                         .foregroundColor(.secondary)
-                    Toggle("Vul gaten in je bibliotheek", isOn: $cal.fillGaps)
-                        .help("Zet de doelen vooral op afstanden en in richtingen waarvan je nog weinig opgeslagen bewegingen hebt")
-                    Spacer()
-                    if case .done = cal.phase {
-                        Button("Bekijk analyse") { model.section = .analyse }
-                    }
-                    Button("Start kalibratie") { cal.start() }
-                        .buttonStyle(.borderedProminent)
-                }
-                if cal.coverage.total > 0 {
-                    DisclosureGroup("Dekking van je opgeslagen bewegingen (\(cal.coverage.total))") {
-                        HStack(alignment: .top, spacing: 16) {
-                            CoverageGrid(coverage: cal.coverage)
-                            Text("Per afstand (rijen) en richting (kolommen): hoeveel van je opgeslagen bewegingen er zijn. Oranje vakjes zijn leeg. Met ‘Vul gaten’ aan komen de doelen vooral daar. Heel lange afstanden passen alleen in een groot venster.")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                        .monospacedDigit()
+                    Divider().frame(height: 18)
+                    Toggle("Vul gaten aan", isOn: $cal.fillGaps)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .help("Zet de doelen vooral op afstanden en in richtingen waarvan je nog weinig bewaarde bewegingen hebt")
+                    if cal.coverage.total > 0 {
+                        Button(action: { withAnimation(.easeInOut(duration: 0.2)) { showCoverage.toggle() } }) {
+                            Label("Dekking", systemImage: showCoverage ? "chevron.up" : "square.grid.3x3")
                         }
-                        .padding(.top, 6)
+                        .buttonStyle(.borderless)
+                        .help("Hoeveel bewaarde bewegingen je per afstand en richting hebt")
                     }
+                    Spacer()
+                }
+                .frame(height: 30)
+                if showCoverage && cal.coverage.total > 0 {
+                    HStack(alignment: .top, spacing: 18) {
+                        CoverageGrid(coverage: cal.coverage)
+                        Text("Per afstand (rijen) en richting (kolommen): hoeveel van je \(cal.coverage.total) bewaarde bewegingen er zijn. Oranje vakjes zijn leeg; met ‘Vul gaten aan’ komen de doelen vooral daar. Heel lange afstanden passen alleen in een groot venster.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(12)
+                    .card()
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
             .onAppear { cal.refreshCoverage() }
@@ -313,27 +328,56 @@ struct CalibrationView: View {
     private var placeholder: some View {
         switch cal.phase {
         case .done:
-            VStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 40)).foregroundColor(.green)
-                Text("Klaar! Bekijk de vergelijking onder Analyse.")
+            EmptyState(symbol: "checkmark", title: "Klaar!",
+                       message: "Je bewegingen zijn geanalyseerd. Bekijk de vergelijking en bewaar ze in Mijn profiel.") {
+                Button(action: { model.section = .analyse }) {
+                    Text("Bekijk analyse").frame(minWidth: 110)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                Button("Nog een ronde") { cal.start() }
+                    .controlSize(.large)
             }
         case .failed(let message):
-            VStack(spacing: 8) {
-                Image(systemName: "xmark.octagon.fill").font(.system(size: 40)).foregroundColor(.red)
-                Text("Analyse mislukt: \(message)")
-                Text("Probeer het opnieuw met meer doelen.").foregroundColor(.secondary)
+            EmptyState(symbol: "exclamationmark.triangle", title: "Analyse mislukt",
+                       message: "\(message)\nProbeer het opnieuw met meer doelen.") {
+                Button("Opnieuw") { cal.start() }
+                    .controlSize(.large)
             }
         case .analysing:
-            ProgressView()
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Analyseren…").foregroundColor(.secondary)
+            }
         default:
-            VStack(spacing: 8) {
-                Image(systemName: "scope").font(.system(size: 40)).foregroundColor(.secondary)
-                Text("Druk op Start kalibratie. Klik dan steeds op de blauwe stip.")
-                    .foregroundColor(.secondary)
-                Text("Tip: maak het venster groot, dan lijken de afstanden op je echte gebruik.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+            EmptyState(symbol: "scope", title: "Klik de blauwe stippen",
+                       message: "Zo snel en nauwkeurig als je normaal zou doen. Het duurt ongeveer \(max(1, cal.total / 40)) \(cal.total / 40 > 1 ? "minuten" : "minuut"); maak het venster groot of gebruik volledig scherm, dan lijken de afstanden op je echte gebruik.") {
+                Button(action: { cal.start() }) {
+                    Text("Start kalibratie").frame(minWidth: 120)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
             }
         }
+    }
+}
+
+/// A calibration target: a solid dot with a soft shadow and a small centre mark.
+struct TargetDot: View {
+    var diameter: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(LinearGradient(colors: [Color.accentColor.opacity(0.85), Color.accentColor],
+                                     startPoint: .top, endPoint: .bottom))
+                .shadow(color: Color.accentColor.opacity(0.35), radius: 4, y: 1)
+            Circle()
+                .fill(Color.white.opacity(0.9))
+                .frame(width: 3, height: 3)
+        }
+        .frame(width: diameter, height: diameter)
     }
 }

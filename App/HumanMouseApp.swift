@@ -19,10 +19,42 @@ struct HumanMouseApp: App {
             ContentView()
                 .environmentObject(model)
                 .environmentObject(calibration)
-                .frame(minWidth: 940, minHeight: 660)
+                .frame(minWidth: 900, minHeight: 640)
         }
+        .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
             SidebarCommands()
+            // One main window: the menu bar brings it back after closing.
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .sidebar) {
+                Divider()
+                Button("Bewegen") { model.section = .move }
+                    .keyboardShortcut("1")
+                Button("Kalibreren") { model.section = .calibrate }
+                    .keyboardShortcut("2")
+                Button("Analyse") { model.section = .analyse }
+                    .keyboardShortcut("3")
+                Button("Echt of nep") { model.section = .blindTest }
+                    .keyboardShortcut("4")
+                Divider()
+            }
+            CommandMenu("Bewegen") {
+                Button("Start demo") { model.runDemo() }
+                    .keyboardShortcut("r")
+                    .disabled(model.isRunning || !model.trusted)
+                Button("Stop") { model.stop() }
+                    .keyboardShortcut(".")
+                    .disabled(!model.isRunning)
+                Divider()
+                Button(model.idleEnabled ? "Zet automatisch bewegen uit" : "Zet automatisch bewegen aan") {
+                    model.idleEnabled.toggle()
+                }
+            }
+        }
+
+        Settings {
+            SettingsView()
+                .environmentObject(model)
         }
     }
 }

@@ -97,14 +97,18 @@ struct MenuBarPanel: View {
 
             Divider()
 
-            HStack {
+            HStack(spacing: 14) {
                 Button(action: { close(); model.showMainWindow() }) {
                     Label("Open venster", systemImage: "macwindow")
                 }
+                Button(action: { close(); model.openSettings() }) {
+                    Label("Instellingen…", systemImage: "gearshape")
+                }
                 Spacer()
                 Button(action: { NSApp.terminate(nil) }) {
-                    Label("Stop app", systemImage: "power")
+                    Image(systemName: "power")
                 }
+                .help("Stop HumanMouse")
             }
             .buttonStyle(.borderless)
             .font(.callout)
@@ -146,7 +150,7 @@ struct MenuBarPanel: View {
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("Geef") { model.refreshTrust(prompt: true); model.openAccessibilitySettings() }
+            Button("Geef toestemming") { model.refreshTrust(prompt: true); model.openAccessibilitySettings() }
                 .controlSize(.small)
         }
         .padding(8)
@@ -166,19 +170,26 @@ struct MenuBarPanel: View {
         .controlSize(.large)
         .tint(model.isRunning ? .red : .accentColor)
         .keyboardShortcut(.defaultAction)
+        .disabled(!model.trusted && !model.isRunning)
     }
 
     private var idleCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: $model.idleEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Automatisch bewegen")
-                    Text(model.hotKeyAvailable ? "Bij inactiviteit · aan/uit met \(HotKey.display)" : "Bij inactiviteit, stopt zodra jij iets doet")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Automatisch bewegen").font(.body.weight(.medium))
+                    HStack(spacing: 6) {
+                        Text("Bij inactiviteit")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        if model.hotKeyAvailable { KeyCaps(keys: HotKey.display) }
+                    }
                 }
+                Spacer()
+                Toggle("Automatisch bewegen", isOn: $model.idleEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
             }
-            .toggleStyle(.switch)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Na hoeveel minuten")
@@ -196,7 +207,7 @@ struct MenuBarPanel: View {
             .opacity(model.idleEnabled ? 1 : 0.45)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
     // MARK: State
@@ -211,8 +222,8 @@ struct MenuBarPanel: View {
     }
 
     private var stateColor: Color {
-        if model.isRunning { return model.idleActive ? .blue : .green }
-        if model.idleEnabled { return .orange }
+        if model.isRunning { return .green }
+        if model.idleEnabled { return .indigo }
         return .secondary
     }
 

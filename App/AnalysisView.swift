@@ -11,86 +11,37 @@ struct AnalysisView: View {
     /// or with the parametric model alone.
     @State private var compareWithModel = false
 
+    @State private var confirmClear = false
+    @State private var showParameters = false
+
     var body: some View {
-        Page {
-            PageHeader(title: "Analyse",
-                       subtitle: "Meet hoe jij beweegt, leer er een profiel van en vergelijk het met de nagebootste bewegingen.")
-
-            sources
-
+        Page("Analyse", subtitle: "Hoe jij beweegt, en hoe goed dat wordt nagebootst") {
+            if model.isRecording {
+                recordingBanner
+            }
             if let report = model.report {
                 results(shown(report), original: report)
-            } else {
-                HStack(spacing: 12) {
-                    Image(systemName: "chart.bar").font(.system(size: 28)).foregroundColor(.secondary)
-                    Text("Nog geen analyse. Kalibreer (het nauwkeurigst), maak een vrije opname of importeer een opname.")
-                        .foregroundColor(.secondary)
-                }
-                .padding(.top, 8)
+            } else if !model.isRecording {
+                emptyState
             }
         }
-    }
-
-    // MARK: Data sources
-
-    private var sources: some View {
-        GroupBox(label: Label("Gegevens verzamelen", systemImage: "record.circle")) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Button(action: { model.section = .calibrate }) {
-                        Label("Kalibreren", systemImage: "scope")
-                    }
-                    Text("Aanbevolen: bekende doelen, dus ook nauwkeurigheid en klikritme worden gemeten.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                recordMenu
+                Button(action: importFile) {
+                    Label("Importeer", systemImage: "square.and.arrow.down")
                 }
-                Divider()
-                HStack(spacing: 10) {
-                    if model.isRecording {
-                        Button(action: { model.finishFreeRecording() }) {
-                            Label("Stop en analyseer", systemImage: "stop.circle")
-                        }
-                    } else {
-                        Button(action: { model.startFreeRecording() }) {
-                            Label("Vrije opname", systemImage: "record.circle")
-                        }
-                        .disabled(model.isAnalysing)
-                        Stepper("\(Int(model.freeSeconds)) s", value: $model.freeSeconds, in: 30...600, step: 30)
-                            .frame(width: 110)
-                    }
-                    Text("Neemt je bewegingen op terwijl je je Mac gewoon gebruikt.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Button("Importeer…") { importFile() }
-                        .disabled(model.isRecording || model.isAnalysing)
+                .help("Importeer een of meer opnames (.json of .csv)")
+                .disabled(model.isRecording || model.isAnalysing)
+                Menu {
+                    Button("Opname (bewegingen)…") { exportRecording() }
+                        .disabled(model.lastTrials.isEmpty)
+                    Button("Profiel…") { exportProfile() }
+                } label: {
+                    Label("Exporteer", systemImage: "square.and.arrow.up")
                 }
-            }
-            .padding(8)
-        }
-    }
-
-    // MARK: Results
-
-    @State private var confirmClear = false
-
-    /// What is saved for Mijn profiel, and a way to start over.
-    private var savedSummary: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "tray.full")
-                .foregroundColor(.secondary)
-            Text(model.savedMovementCount == 0
-                 ? "Nog geen opgeslagen bewegingen. Opslaan bewaart deze bewegingen voor Mijn profiel."
-                 : "Mijn profiel: \(model.savedMovementCount) opgeslagen bewegingen. Opslaan voegt deze erbij en leert opnieuw op alles samen.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Spacer()
-            if model.savedMovementCount > 0 {
-                Button("Begin opnieuw…") { confirmClear = true }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .disabled(model.isAnalysing)
+                .help("Exporteer de opname of het geleerde profiel")
+                .disabled(model.report == nil)
             }
         }
         .alert("Mijn profiel wissen?", isPresented: $confirmClear) {
@@ -100,6 +51,83 @@ struct AnalysisView: View {
             Text("Je \(model.savedMovementCount) opgeslagen bewegingen en het geleerde profiel worden verwijderd. Geëxporteerde bestanden blijven bewaard.")
         }
     }
+
+    // MARK: Collecting data
+
+    private static let recordLengths: [Double] = [30, 60, 120, 300, 600]
+
+    private static func lengthName(_ seconds: Double) -> String {
+        seconds < 60 ? "\(Int(seconds)) seconden" : seconds == 60 ? "1 minuut" : "\(Int(seconds / 60)) minuten"
+    }
+
+    @ViewBuilder
+    private var recordMenu: some View {
+        if model.isRecording {
+            Button(action: { model.finishFreeRecording() }) {
+                Label("Stop opname", systemImage: "stop.circle.fill")
+            }
+            .help("Stop de vrije opname en analyseer")
+        } else {
+            Menu {
+                ForEach(AnalysisView.recordLengths, id: \.self) { seconds in
+                    Button(AnalysisView.lengthName(seconds)) {
+                        model.freeSeconds = seconds
+                        model.startFreeRecording()
+                    }
+                }
+            } label: {
+                Label("Vrije opname", systemImage: "record.circle")
+            }
+            .help("Neem op terwijl je je Mac gewoon gebruikt; ook je klikken en scrollen worden geleerd")
+            .disabled(model.isAnalysing)
+        }
+    }
+
+    private var recordingBanner: some View {
+        HStack(spacing: 14) {
+            RecordingDot()
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Vrije opname loopt").font(.headline)
+                Text(model.status)
+                    .font(.callout)
+                    .foregroundColor(.secondary)
+                    .monospacedDigit()
+            }
+            Spacer()
+            Button("Stop en analyseer") { model.finishFreeRecording() }
+                .controlSize(.large)
+        }
+        .padding(14)
+        .card()
+    }
+
+    private var emptyState: some View {
+        EmptyState(symbol: "chart.xyaxis.line", title: "Nog geen analyse",
+                   message: "Kalibreer een paar minuten (het nauwkeurigst), neem op terwijl je je Mac gewoon gebruikt, of importeer een eerdere opname.") {
+            Button(action: { model.section = .calibrate }) {
+                Text("Kalibreer").frame(minWidth: 90)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            Menu {
+                ForEach(AnalysisView.recordLengths, id: \.self) { seconds in
+                    Button(AnalysisView.lengthName(seconds)) {
+                        model.freeSeconds = seconds
+                        model.startFreeRecording()
+                    }
+                }
+            } label: {
+                Text("Vrije opname")
+            }
+            .controlSize(.large)
+            .fixedSize()
+            Button("Importeer…") { importFile() }
+                .controlSize(.large)
+        }
+        .disabled(model.isAnalysing)
+    }
+
+    // MARK: Results
 
     /// The limits of the parametric model only matter when comparing with that model:
     /// Mijn profiel is generated from your own movements.
@@ -117,89 +145,110 @@ struct AnalysisView: View {
     }
 
     private func simulatedName(_ report: FitReport) -> String {
-        report.library != nil && !compareWithModel ? "Nagebootst uit je eigen bewegingen" : "Nagebootst met het geleerde model"
+        report.library != nil && !compareWithModel ? "Nagebootst uit je eigen bewegingen" : "Nagebootst met het model"
+    }
+
+    private func noteStyle(_ note: FitNote) -> (String, Color) {
+        switch note {
+        case .library: return ("checkmark.seal.fill", .green)
+        case .clutching: return ("hand.draw.fill", .blue)
+        case .freeRecording: return ("info.circle.fill", .blue)
+        default: return ("exclamationmark.triangle.fill", .orange)
+        }
     }
 
     @ViewBuilder
     private func results(_ report: FitReport, original: FitReport) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.reportSource).font(.headline)
-                Text("\(report.measured.trials) bruikbare bewegingen")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                if let habits = model.lastHabits {
-                    Label(habits.summary, systemImage: "computermouse")
-                        .font(.caption)
+        // What was analysed, and saving it.
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 38, height: 38)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.accentColor))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.reportSource).font(.headline)
+                    Text("\(report.measured.trials) bruikbare bewegingen")
+                        .font(.callout)
                         .foregroundColor(.secondary)
                 }
-            }
-            Spacer()
-            Button("Exporteer opname…") { exportRecording() }
-                .disabled(model.lastTrials.isEmpty)
-                .help("Bewaart je ruwe bewegingen als JSON, om later opnieuw te analyseren of te delen")
-            Button("Exporteer profiel…") { exportProfile() }
-            Button("Opslaan als Mijn profiel") { model.savePersonal() }
+                Spacer()
+                Button(action: { model.savePersonal() }) {
+                    Label("Bewaar in Mijn profiel", systemImage: "tray.and.arrow.down.fill")
+                }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .disabled(model.isAnalysing)
                 .help("Voegt deze bewegingen toe aan je opgeslagen bewegingen en leert Mijn profiel opnieuw op alles samen")
-        }
-
-        savedSummary
-
-        ForEach(Array(visibleNotes(report).enumerated()), id: \.offset) { item in
-            Label(dutch(item.element), systemImage: "info.circle")
-                .font(.callout)
-                .foregroundColor(.secondary)
-        }
-
-        if original.library != nil {
-            HStack {
-                Text("Vergelijk met")
+            }
+            .padding(14)
+            if let habits = model.lastHabits {
+                RowDivider()
+                HStack(spacing: 8) {
+                    Image(systemName: "computermouse").foregroundColor(.secondary)
+                    Text(habits.summary)
+                        .font(.callout)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(Design.rowPadding)
+            }
+            RowDivider()
+            HStack(spacing: 8) {
+                Image(systemName: "tray.full").foregroundColor(.secondary)
+                Text(model.savedMovementCount == 0
+                     ? "Nog niets bewaard. Bewaren maakt hiervan Mijn profiel."
+                     : "Mijn profiel: \(model.savedMovementCount) bewaarde bewegingen. Bewaren voegt deze erbij en leert opnieuw op alles samen.")
+                    .font(.callout)
                     .foregroundColor(.secondary)
-                Picker("Vergelijk met", selection: $compareWithModel) {
-                    Text("Je eigen bewegingen").tag(false)
-                    Text("Alleen het model").tag(true)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 320)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-            }
-        }
-
-        GroupBox(label: Label("Jij tegenover nagebootst", systemImage: "person.2")) {
-            VStack(spacing: 0) {
-                comparisonRow(label: "", real: "Jij", simulated: "Nagebootst", header: true, index: -1)
-                let rows = LearnReportFormatter.rows(report)
-                ForEach(Array(rows.enumerated()), id: \.offset) { item in
-                    comparisonRow(label: dutchLabel(item.element.label), real: item.element.real,
-                                  simulated: item.element.simulated, header: false, index: item.offset)
+                if model.savedMovementCount > 0 {
+                    Button("Begin opnieuw…") { confirmClear = true }
+                        .disabled(model.isAnalysing)
                 }
             }
-            .padding(8)
+            .padding(Design.rowPadding)
+        }
+        .card()
+
+        let notes = visibleNotes(report)
+        if !notes.isEmpty {
+            VStack(spacing: 8) {
+                ForEach(Array(notes.enumerated()), id: \.offset) { item in
+                    let style = noteStyle(item.element)
+                    Callout(symbol: style.0, color: style.1, text: dutch(item.element))
+                }
+            }
         }
 
-        GroupBox(label: Label("Tempo volgens de wet van Fitts", systemImage: "speedometer")) {
-            VStack(alignment: .leading, spacing: 8) {
+        SettingsSection("Jij tegenover nagebootst",
+                        trailing: original.library != nil ? AnyView(comparePicker) : nil) {
+            comparisonRow(label: "", real: "Jij", simulated: "Nagebootst", header: true, index: -1)
+            let rows = LearnReportFormatter.rows(report)
+            ForEach(Array(rows.enumerated()), id: \.offset) { item in
+                comparisonRow(label: dutchLabel(item.element.label), real: item.element.real,
+                              simulated: item.element.simulated, header: false, index: item.offset)
+            }
+        }
+
+        SettingsSection("Tempo volgens de wet van Fitts",
+                        footer: "Moeilijkere doelen (ver weg en klein) kosten meer tijd. Hoe dichter de twee lijnen bij elkaar liggen, hoe beter.") {
+            VStack(alignment: .leading, spacing: 10) {
                 FittsChart(real: report.realFeatures, simulated: report.simulatedFeatures,
                            realColor: realColor, simulatedColor: simColor)
                     .frame(height: 240)
-                HStack(spacing: 16) {
-                    LegendItem(color: realColor, text: "Jij")
-                    LegendItem(color: simColor, text: simulatedName(report))
-                    Spacer()
-                    Text("Moeilijkere doelen (ver en klein) kosten meer tijd. De lijnen horen gelijk op te lopen.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
+                legend(report)
             }
-            .padding(8)
+            .padding(12)
         }
 
-        GroupBox(label: Label("Dezelfde bewegingen, naast elkaar", systemImage: "square.grid.3x2")) {
-            VStack(alignment: .leading, spacing: 8) {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+        SettingsSection("Dezelfde bewegingen naast elkaar", footer: "Zelfde start, doel en doelgrootte.") {
+            VStack(alignment: .leading, spacing: 10) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10),
+                                    GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(0..<report.examplePairs.count, id: \.self) { i in
                         let pair = report.examplePairs[i]
                         TrajectoryPlot(
@@ -210,22 +259,43 @@ struct AnalysisView: View {
                             .frame(height: 150)
                     }
                 }
-                HStack(spacing: 16) {
-                    LegendItem(color: realColor, text: "Jij")
-                    LegendItem(color: simColor, text: simulatedName(report) + " (zelfde start en doel)")
-                }
+                legend(report)
             }
-            .padding(8)
+            .padding(12)
         }
 
-        GroupBox(label: Label("Geleerde parameters", systemImage: "slider.horizontal.3")) {
-            VStack(spacing: 0) {
-                let rows = parameterRows(report.profile)
-                ForEach(Array(rows.enumerated()), id: \.offset) { item in
-                    comparisonRow(label: item.element.0, real: item.element.1, simulated: "", header: false, index: item.offset)
+        VStack(alignment: .leading, spacing: 7) {
+            DisclosureGroup(isExpanded: $showParameters.animation(.easeInOut(duration: 0.2))) {
+                VStack(spacing: 0) {
+                    let rows = parameterRows(report.profile)
+                    ForEach(Array(rows.enumerated()), id: \.offset) { item in
+                        comparisonRow(label: item.element.0, real: item.element.1, simulated: "", header: false, index: item.offset)
+                    }
                 }
+                .card()
+                .padding(.top, 6)
+            } label: {
+                Text("Geleerde parameters").font(.headline)
             }
-            .padding(8)
+            .padding(.horizontal, 4)
+        }
+    }
+
+    private var comparePicker: some View {
+        Picker("Vergelijk met", selection: $compareWithModel) {
+            Text("Je eigen bewegingen").tag(false)
+            Text("Alleen het model").tag(true)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .help("Mijn profiel bootst na uit je eigen bewegingen; ‘Alleen het model’ laat zien hoe ver het rekenmodel zelf komt")
+    }
+
+    private func legend(_ report: FitReport) -> some View {
+        HStack(spacing: 16) {
+            LegendItem(color: realColor, text: "Jij")
+            LegendItem(color: simColor, text: simulatedName(report))
         }
     }
 
@@ -235,11 +305,11 @@ struct AnalysisView: View {
             Text(real).monospacedDigit().frame(width: 130, alignment: .trailing)
             Text(simulated).monospacedDigit().frame(width: 130, alignment: .trailing)
         }
-        .font(header ? .caption.bold() : .body)
+        .font(header ? .caption.weight(.semibold) : .callout)
         .foregroundColor(header ? .secondary : .primary)
-        .padding(.vertical, 5)
-        .padding(.horizontal, 8)
-        .background(index >= 0 && index % 2 == 0 ? Color.primary.opacity(0.04) : Color.clear)
+        .padding(.vertical, header ? 7 : 6)
+        .padding(.horizontal, 14)
+        .background(index >= 0 && index % 2 == 0 ? Color.primary.opacity(0.035) : Color.clear)
     }
 
     private func parameterRows(_ p: HumanProfile) -> [(String, String)] {

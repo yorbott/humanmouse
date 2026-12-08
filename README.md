@@ -155,9 +155,9 @@ Hoe vaak er geklikt en gescrold wordt, en hoe een scrollbeweging eruitziet, leer
 
 **Sluimer.** Standaard stopt automatisch bewegen zodra je scherm volgens je instellingen zou gaan sluimeren of de schermbeveiliging zou starten, en wacht het tot je terug bent. Met *Doorgaan tijdens sluimer* blijft het bewegen en blijft het scherm dus wakker. Bij een vergrendeld scherm stopt het altijd.
 
-**Sneltoets.** Met ⌃⌥⌘I zet je automatisch bewegen aan of uit, vanuit elke app. Je hoort een kort geluid.
+**Sneltoetsen.** Met ⌃⌥⌘I zet je automatisch bewegen aan of uit, vanuit elke app; je hoort een kort geluid. In de app start ⌘R een demo, stopt Esc of ⌘. hem, en wissel je met ⌘1 tot ⌘4 van onderdeel.
 
-**Starten bij inloggen.** Met *Start bij inloggen* opent HumanMouse zonder venster als je inlogt en staat het alleen in de menubalk. Dit maakt `~/Library/LaunchAgents/com.github.yorbott.humanmouse.plist` aan.
+**Starten bij inloggen.** Met *Start bij inloggen* (in *HumanMouse › Instellingen…*, ⌘,) opent HumanMouse zonder venster als je inlogt en staat het alleen in de menubalk. Dit maakt `~/Library/LaunchAgents/com.github.yorbott.humanmouse.plist` aan.
 
 ## Je eigen bewegingen leren en nabootsen
 

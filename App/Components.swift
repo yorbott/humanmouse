@@ -1,18 +1,133 @@
 import AppKit
 import SwiftUI
 
-struct PageHeader: View {
-    var title: String
-    var subtitle: String
+// MARK: - Design system: grouped sections and rows, in the style of System Settings
+
+enum Design {
+    static let corner: CGFloat = 10
+    static let rowPadding = EdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 14)
+    static let contentWidth: CGFloat = 780
+    static var cardFill: Color { Color(nsColor: .controlBackgroundColor) }
+    static var cardStroke: Color { Color.primary.opacity(0.08) }
+}
+
+/// The rounded background of a group.
+struct CardBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: Design.corner, style: .continuous).fill(Design.cardFill))
+            .overlay(RoundedRectangle(cornerRadius: Design.corner, style: .continuous).strokeBorder(Design.cardStroke))
+            .clipShape(RoundedRectangle(cornerRadius: Design.corner, style: .continuous))
+    }
+}
+
+extension View {
+    func card() -> some View { modifier(CardBackground()) }
+}
+
+/// A titled group of rows. Put `RowDivider()` between rows.
+struct SettingsSection<Content: View>: View {
+    var title: String?
+    var footer: String?
+    var trailing: AnyView?
+    let content: Content
+
+    init(_ title: String? = nil, footer: String? = nil, trailing: AnyView? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.footer = footer
+        self.trailing = trailing
+        self.content = content()
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.largeTitle.bold())
-            Text(subtitle).foregroundColor(.secondary)
+        VStack(alignment: .leading, spacing: 7) {
+            if title != nil || trailing != nil {
+                HStack(alignment: .firstTextBaseline) {
+                    if let title = title {
+                        Text(title).font(.headline)
+                    }
+                    Spacer()
+                    if let trailing = trailing { trailing }
+                }
+                .padding(.horizontal, 4)
+            }
+            VStack(spacing: 0) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
+            if let footer = footer {
+                Text(footer)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
         }
     }
 }
 
+struct RowDivider: View {
+    var body: some View {
+        Divider().padding(.leading, 14)
+    }
+}
+
+/// Title (and optional explanation) on the left, a control on the right.
+struct SettingRow<Accessory: View>: View {
+    var title: String
+    var subtitle: String?
+    var subtitleColor: Color = .secondary
+    let accessory: Accessory
+
+    init(_ title: String, subtitle: String? = nil, subtitleColor: Color = .secondary,
+         @ViewBuilder accessory: () -> Accessory) {
+        self.title = title
+        self.subtitle = subtitle
+        self.subtitleColor = subtitleColor
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let subtitle = subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundColor(subtitleColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 16)
+            accessory
+        }
+        .padding(Design.rowPadding)
+    }
+}
+
+/// A switch row.
+struct ToggleRow: View {
+    var title: String
+    var subtitle: String?
+    var subtitleColor: Color = .secondary
+    @Binding var isOn: Bool
+
+    init(_ title: String, subtitle: String? = nil, subtitleColor: Color = .secondary, isOn: Binding<Bool>) {
+        self.title = title
+        self.subtitle = subtitle
+        self.subtitleColor = subtitleColor
+        _isOn = isOn
+    }
+
+    var body: some View {
+        SettingRow(title, subtitle: subtitle, subtitleColor: subtitleColor) {
+            Toggle(title, isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+    }
+}
+
+/// A slider row with its value.
 struct SliderRow: View {
     var title: String
     @Binding var value: Double
@@ -20,14 +135,125 @@ struct SliderRow: View {
     var format: String
 
     var body: some View {
-        HStack {
-            Text(title).frame(width: 110, alignment: .leading)
+        HStack(spacing: 12) {
+            Text(title).frame(width: 120, alignment: .leading)
             Slider(value: $value, in: range)
             Text(String(format: format, value))
                 .monospacedDigit()
                 .foregroundColor(.secondary)
-                .frame(width: 70, alignment: .trailing)
+                .frame(width: 64, alignment: .trailing)
         }
+        .padding(Design.rowPadding)
+    }
+}
+
+/// A key combination drawn as small key caps.
+struct KeyCaps: View {
+    var keys: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(keys.enumerated()), id: \.offset) { item in
+                Text(String(item.element))
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .frame(minWidth: 16, minHeight: 16)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+            }
+        }
+        .foregroundColor(.secondary)
+    }
+}
+
+/// A small coloured capsule with a dot, e.g. "Actief".
+struct StatusPill: View {
+    var text: String
+    var color: Color
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(.caption.weight(.medium))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(color.opacity(0.15)))
+        .foregroundColor(color)
+    }
+}
+
+/// A centred message for a page that has nothing to show yet.
+struct EmptyState<Actions: View>: View {
+    var symbol: String
+    var title: String
+    var message: String
+    let actions: Actions
+
+    init(symbol: String, title: String, message: String, @ViewBuilder actions: () -> Actions) {
+        self.symbol = symbol
+        self.title = title
+        self.message = message
+        self.actions = actions()
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 40, weight: .light))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 76, height: 76)
+                .background(Circle().fill(Color.accentColor.opacity(0.1)))
+            Text(title).font(.title3.weight(.semibold))
+            Text(message)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 420)
+            HStack(spacing: 10) { actions }
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 36)
+    }
+}
+
+/// A red dot that gently pulses, for a recording in progress.
+struct RecordingDot: View {
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.red.opacity(0.25))
+                .frame(width: 26, height: 26)
+                .scaleEffect(pulse ? 1 : 0.6)
+                .opacity(pulse ? 0 : 1)
+            Circle().fill(Color.red).frame(width: 12, height: 12)
+        }
+        .frame(width: 28, height: 28)
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulse = true }
+        }
+    }
+}
+
+/// Coloured callout for a note or warning.
+struct Callout: View {
+    var symbol: String
+    var color: Color
+    var text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).foregroundColor(color)
+            Text(text)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.opacity(0.1)))
     }
 }
 
@@ -35,49 +261,76 @@ struct PermissionBanner: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(.orange)
-                .font(.title2)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Toestemming nodig").bold()
-                Text("HumanMouse mag de muis pas besturen als je het aanzet onder Systeemvoorkeuren → Beveiliging en privacy → Privacy → Toegankelijkheid. Analyseren en kalibreren werken ook zonder.")
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: "hand.raised.fill")
+                .font(.system(size: 20))
+                .foregroundColor(.white)
+                .frame(width: 38, height: 38)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.orange))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Toestemming nodig").font(.headline)
+                Text("Zet HumanMouse aan onder Systeemvoorkeuren › Beveiliging en privacy › Toegankelijkheid. Kalibreren en analyseren werken ook zonder.")
                     .font(.callout)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            VStack(spacing: 6) {
-                Button("Open instellingen") { model.openAccessibilitySettings() }
-                Button("Controleer opnieuw") { model.refreshTrust(prompt: true) }
+            Spacer(minLength: 8)
+            Button("Open instellingen") {
+                model.refreshTrust(prompt: true)
+                model.openAccessibilitySettings()
             }
+            .controlSize(.large)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+        .padding(14)
+        .card()
     }
 }
 
+/// The strip at the bottom of each page: what HumanMouse is doing, and Stop.
 struct StatusBar: View {
     @EnvironmentObject var model: AppModel
 
+    private var busy: Bool { model.isRunning || model.isAnalysing || model.isRecording }
+
     var body: some View {
         HStack(spacing: 10) {
-            if model.isRunning || model.isAnalysing || model.isRecording {
+            if busy {
                 ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: model.idleEnabled ? "moon.zzz.fill" : "checkmark.circle.fill")
+                    .foregroundColor(model.idleEnabled ? .indigo : .secondary)
+                    .font(.callout)
             }
             Text(model.status)
+                .font(.callout)
                 .foregroundColor(.secondary)
-                .lineLimit(2)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(model.status)
             Spacer()
             if model.isRunning {
-                Button("Stop") { model.stop() }
-                    .keyboardShortcut(.escape, modifiers: [])
-                    .help("Stopt de beweging (Esc). Zelf de muis bewegen stopt ook.")
+                Button(action: { model.stop() }) {
+                    Label("Stop", systemImage: "stop.fill")
+                }
+                .tint(.red)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .keyboardShortcut(.escape, modifiers: [])
+                .help("Stopt de beweging (Esc). Zelf de muis bewegen stopt ook.")
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(Color(NSColor.windowBackgroundColor))
+        .padding(.horizontal, 16)
+        .frame(height: 34)
+        .background(.bar)
+    }
+}
+
+/// Background shared by the plots.
+struct PlotBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
     }
 }
 
@@ -140,8 +393,7 @@ struct TrajectoryPlot: View {
                 }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.textBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(NSColor.separatorColor)))
+        .modifier(PlotBackground())
     }
 }
 
@@ -197,8 +449,7 @@ struct FittsChart: View {
             drawGroup(simulated, simulatedColor)
             drawGroup(real, realColor)
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.textBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(NSColor.separatorColor)))
+        .modifier(PlotBackground())
     }
 }
 
