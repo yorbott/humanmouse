@@ -112,4 +112,28 @@ final class WanderTests: XCTestCase {
             XCTAssertTrue(burst.allSatisfy { abs($0.lines) == 1 && $0.delay > 0 && $0.delay < 1 })
         }
     }
+
+    // MARK: Library coverage
+
+    func testCoverageCountsByDistanceAndDirection() {
+        let o = Vec2(500, 500)
+        XCTAssertEqual(LibraryCoverage.cell(start: o, target: Vec2(800, 500))?.direction, 0, "right")
+        XCTAssertEqual(LibraryCoverage.cell(start: o, target: Vec2(500, 800))?.direction, 2, "down (screen y grows downward)")
+        XCTAssertEqual(LibraryCoverage.cell(start: o, target: Vec2(500, 200))?.direction, 6, "up")
+        XCTAssertEqual(LibraryCoverage.cell(start: o, target: Vec2(200, 500))?.direction, 4, "left")
+        XCTAssertEqual(LibraryCoverage.cell(start: o, target: Vec2(600, 500))?.band, 0)
+        XCTAssertEqual(LibraryCoverage.cell(start: o, target: Vec2(1500, 500))?.band, 3)
+        XCTAssertNil(LibraryCoverage.cell(start: o, target: Vec2(510, 500)), "too short to count")
+
+        let trials = (0..<5).map { _ in Trial(samples: [], start: o, target: Vec2(800, 500), width: 20) }
+        let coverage = LibraryCoverage(trials: trials)
+        XCTAssertEqual(coverage.total, 5)
+        XCTAssertEqual(coverage.count(start: o, target: Vec2(820, 510)), 5)
+        XCTAssertLessThan(coverage.need(start: o, target: Vec2(200, 500), width: 20),
+                          coverage.need(start: o, target: Vec2(800, 500), width: 20),
+                          "an empty direction is needed more")
+        XCTAssertLessThan(coverage.need(start: o, target: Vec2(800, 500), width: 60),
+                          coverage.need(start: o, target: Vec2(800, 500), width: 20),
+                          "an unused target size is needed more")
+    }
 }

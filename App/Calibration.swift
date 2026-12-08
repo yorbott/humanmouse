@@ -20,6 +20,10 @@ final class CalibrationModel: ObservableObject {
     @Published var total = 40
     @Published private(set) var target: CalibrationTarget?
     @Published private(set) var misses = 0
+    /// Place targets where your saved movements have few examples.
+    @Published var fillGaps = true
+    /// Saved movements plus this round, for choosing targets and for the overview.
+    @Published private(set) var coverage = LibraryCoverage()
 
     weak var app: AppModel?
     private var recorder: MouseRecorder?
@@ -47,7 +51,14 @@ final class CalibrationModel: ObservableObject {
         area = size
     }
 
+    /// Reloads the coverage of the saved movements (for the overview).
+    func refreshCoverage() {
+        let saved = (try? TrialRecording.load(from: ProfileStore.personalRecordingURL))?.trials ?? []
+        coverage = LibraryCoverage(trials: saved)
+    }
+
     func start() {
+        refreshCoverage()
         let recorder = MouseRecorder()
         recorder.begin()
         self.recorder = recorder
@@ -100,6 +111,7 @@ final class CalibrationModel: ObservableObject {
                 pressTime: p.time,
                 pressDuration: releaseTime - p.time,
                 isLabeled: true))
+            coverage.add(start: s.position, target: targetGlobal, width: Double(t.diameter))
             completed += 1
         }
         let now = MacMouseDriver.currentLocation()
@@ -134,17 +146,65 @@ final class CalibrationModel: ObservableObject {
     }
 
     private func makeTarget(awayFrom p: CGPoint) -> CalibrationTarget {
-        let d = diameters.randomElement() ?? 24
-        let margin = d / 2 + 12
-        let maxX = max(margin + 1, area.width - margin)
-        let maxY = max(margin + 1, area.height - margin)
         let minDistance = min(140, max(area.width, area.height) / 3)
-        var c = p
-        for _ in 0..<60 {
-            c = CGPoint(x: CGFloat.random(in: margin...maxX), y: CGFloat.random(in: margin...maxY))
-            if hypot(c.x - p.x, c.y - p.y) >= minDistance { break }
+        func random() -> CalibrationTarget {
+            let d = diameters.randomElement() ?? 24
+            let margin = d / 2 + 12
+            let maxX = max(margin + 1, area.width - margin)
+            let maxY = max(margin + 1, area.height - margin)
+            var c = p
+            for _ in 0..<60 {
+                c = CGPoint(x: CGFloat.random(in: margin...maxX), y: CGFloat.random(in: margin...maxY))
+                if hypot(c.x - p.x, c.y - p.y) >= minDistance { break }
+            }
+            return CalibrationTarget(center: c, diameter: d)
         }
-        return CalibrationTarget(center: c, diameter: d)
+        guard fillGaps else { return random() }
+        // Try a number of targets and take one of the moves with the fewest examples so
+        // far. Picking among the best few, not always the very best, keeps it unpredictable.
+        let from = Vec2(Double(p.x), Double(p.y))
+        let candidates = (0..<40).map { _ -> (target: CalibrationTarget, need: Double) in
+            let t = random()
+            let to = Vec2(Double(t.center.x), Double(t.center.y))
+            return (t, coverage.need(start: from, target: to, width: Double(t.diameter)))
+        }
+        let best = candidates.sorted { $0.need < $1.need }.prefix(4)
+        return best.randomElement()?.target ?? random()
+    }
+}
+
+/// Which moves your saved movements cover: rows are distances, columns directions.
+struct CoverageGrid: View {
+    var coverage: LibraryCoverage
+
+    var body: some View {
+        let maxCount = max(1, coverage.counts.flatMap { $0 }.max() ?? 1)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 3) {
+                Text("").frame(width: 70, alignment: .leading)
+                ForEach(0..<LibraryCoverage.directionCount, id: \.self) { d in
+                    Text(LibraryCoverage.directionSymbols[d])
+                        .font(.caption)
+                        .frame(width: 30)
+                }
+            }
+            ForEach(0..<LibraryCoverage.bands.count, id: \.self) { band in
+                HStack(spacing: 3) {
+                    Text(LibraryCoverage.bands[band].label)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .frame(width: 70, alignment: .leading)
+                    ForEach(0..<LibraryCoverage.directionCount, id: \.self) { d in
+                        let n = coverage.counts[band][d]
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(n == 0 ? Color.orange.opacity(0.25) : Color.accentColor.opacity(0.2 + 0.8 * Double(n) / Double(maxCount)))
+                            .frame(width: 30, height: 22)
+                            .overlay(Text("\(n)").font(.caption2).monospacedDigit())
+                            .help("\(n) bewegingen, \(LibraryCoverage.bands[band].label), richting \(LibraryCoverage.directionSymbols[d])")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -217,18 +277,35 @@ struct CalibrationView: View {
                 Spacer()
             }
         default:
-            HStack(spacing: 14) {
-                Stepper("Aantal doelen: \(cal.total)", value: $cal.total, in: 20...120, step: 10)
-                    .frame(maxWidth: 220)
-                Text("ongeveer \(max(1, cal.total / 40)) min")
-                    .foregroundColor(.secondary)
-                Spacer()
-                if case .done = cal.phase {
-                    Button("Bekijk analyse") { model.section = .analyse }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) {
+                    Stepper("Aantal doelen: \(cal.total)", value: $cal.total, in: 20...120, step: 10)
+                        .frame(maxWidth: 220)
+                    Text("ongeveer \(max(1, cal.total / 40)) min")
+                        .foregroundColor(.secondary)
+                    Toggle("Vul gaten in je bibliotheek", isOn: $cal.fillGaps)
+                        .help("Zet de doelen vooral op afstanden en in richtingen waarvan je nog weinig opgeslagen bewegingen hebt")
+                    Spacer()
+                    if case .done = cal.phase {
+                        Button("Bekijk analyse") { model.section = .analyse }
+                    }
+                    Button("Start kalibratie") { cal.start() }
+                        .buttonStyle(.borderedProminent)
                 }
-                Button("Start kalibratie") { cal.start() }
-                    .buttonStyle(.borderedProminent)
+                if cal.coverage.total > 0 {
+                    DisclosureGroup("Dekking van je opgeslagen bewegingen (\(cal.coverage.total))") {
+                        HStack(alignment: .top, spacing: 16) {
+                            CoverageGrid(coverage: cal.coverage)
+                            Text("Per afstand (rijen) en richting (kolommen): hoeveel van je opgeslagen bewegingen er zijn. Oranje vakjes zijn leeg. Met ‘Vul gaten’ aan komen de doelen vooral daar. Heel lange afstanden passen alleen in een groot venster.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.top, 6)
+                    }
+                }
             }
+            .onAppear { cal.refreshCoverage() }
         }
     }
 
