@@ -56,6 +56,20 @@ public struct HumanProfile: Sendable, Codable, Equatable {
     /// the midpoint, giving the long deceleration tail of aimed movements.
     public var velocitySkew: ClosedRange<Double> = 0.80...0.95
 
+    // MARK: Pointer device
+
+    /// Pointer-acceleration exponent γ: cursor speed ∝ hand speed^γ. macOS accelerates
+    /// both mice and trackpads, which sharpens the speed peak and lengthens the slow tails.
+    public var accelerationExponent: Double = 1.25
+    /// Distance (pt) one stroke of the finger/hand can cover before it must be lifted and
+    /// put back (clutching, typical for trackpads). 0 = never lift.
+    public var strokeReach: Double = 0
+    /// Stroke-to-stroke variability of that reach (log-normal sigma).
+    public var strokeReachSigma: Double = 0.2
+    /// How long the finger/mouse is lifted between strokes (s).
+    public var clutchPauseMedian: Double = 0.1
+    public var clutchPauseSigma: Double = 0.35
+
     // MARK: Neuromotor noise
 
     /// Physiological tremor amplitude (points) and frequency (Hz).
@@ -86,6 +100,53 @@ public struct HumanProfile: Sendable, Codable, Equatable {
     public var dragSpeedFactor: Double = 0.8
 
     public init() {}
+
+    /// Tolerant decoding: keys missing from older profile files keep their defaults,
+    /// so a profile saved by an earlier version still loads.
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ value: inout T) throws {
+            if let v = try c.decodeIfPresent(T.self, forKey: key) { value = v }
+        }
+        try read(.fittsA, &fittsA)
+        try read(.fittsB, &fittsB)
+        try read(.speedFactor, &speedFactor)
+        try read(.durationSigma, &durationSigma)
+        try read(.aimBiasAlong, &aimBiasAlong)
+        try read(.aimErrorAlong, &aimErrorAlong)
+        try read(.aimErrorAcross, &aimErrorAcross)
+        try read(.minAimErrorSD, &minAimErrorSD)
+        try read(.correctionErrorGain, &correctionErrorGain)
+        try read(.correctionDurationScale, &correctionDurationScale)
+        try read(.minCorrectionDuration, &minCorrectionDuration)
+        try read(.maxCorrections, &maxCorrections)
+        try read(.targetTolerance, &targetTolerance)
+        try read(.submovementOverlap, &submovementOverlap)
+        try read(.curvatureSD, &curvatureSD)
+        try read(.curvatureBias, &curvatureBias)
+        try read(.handedness, &handedness)
+        try read(.velocitySkew, &velocitySkew)
+        try read(.accelerationExponent, &accelerationExponent)
+        try read(.strokeReach, &strokeReach)
+        try read(.strokeReachSigma, &strokeReachSigma)
+        try read(.clutchPauseMedian, &clutchPauseMedian)
+        try read(.clutchPauseSigma, &clutchPauseSigma)
+        try read(.tremorAmplitude, &tremorAmplitude)
+        try read(.tremorFrequency, &tremorFrequency)
+        try read(.driftSD, &driftSD)
+        try read(.driftTau, &driftTau)
+        try read(.speedNoise, &speedNoise)
+        try read(.pollingRate, &pollingRate)
+        try read(.pollingJitter, &pollingJitter)
+        try read(.clickHoldMedian, &clickHoldMedian)
+        try read(.clickHoldSigma, &clickHoldSigma)
+        try read(.preClickDwellMedian, &preClickDwellMedian)
+        try read(.preClickDwellSigma, &preClickDwellSigma)
+        try read(.doubleClickGapMedian, &doubleClickGapMedian)
+        try read(.doubleClickGapSigma, &doubleClickGapSigma)
+        try read(.dragSpeedFactor, &dragSpeedFactor)
+    }
 
     // MARK: Presets
 
@@ -126,12 +187,25 @@ public struct HumanProfile: Sendable, Codable, Equatable {
         return p
     }
 
+    /// Built-in trackpad: lower report rate, stronger acceleration, long moves in several swipes.
+    public static var trackpad: HumanProfile {
+        var p = HumanProfile()
+        p.pollingRate = 90
+        p.accelerationExponent = 1.5
+        p.strokeReach = 420
+        p.fittsA = 0.12
+        p.curvatureSD = 0.06
+        p.preClickDwellMedian = 0.25
+        return p
+    }
+
     public static func named(_ name: String) -> HumanProfile? {
         switch name.lowercased() {
         case "standard", "default": return .standard
         case "relaxed": return .relaxed
         case "precise": return .precise
         case "fast": return .fast
+        case "trackpad": return .trackpad
         default: return nil
         }
     }

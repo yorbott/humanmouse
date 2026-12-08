@@ -74,6 +74,81 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(report.examplePairs.count, 6)
     }
 
+    func testAccelerationMakesSpeedProfilePeakier() {
+        func peakToMean(_ gamma: Double) -> Double {
+            let sub = Submovement(start: 0, duration: 1, displacement: Vec2(500, 0), curvature: 0, skew: 0.9, acceleration: gamma)
+            var peak = 0.0
+            var t = 0.001
+            while t < 1 {
+                peak = max(peak, (sub.offset(at: t + 0.001) - sub.offset(at: t - 0.001)).length / 0.002)
+                t += 0.001
+            }
+            XCTAssertEqual(sub.offset(at: 1).x, 500, accuracy: 1e-9)
+            return peak / 500
+        }
+        XCTAssertEqual(peakToMean(1), 1.875, accuracy: 0.03, "minimum jerk")
+        XCTAssertGreaterThan(peakToMean(1.6), peakToMean(1) + 0.3)
+    }
+
+    func testLongTrackpadMovesAreSplitIntoStrokesWithStillPauses() {
+        var p = HumanProfile.trackpad
+        p.strokeReach = 300
+        p.strokeReachSigma = 0.05
+        let session = MotionSession(profile: p, seed: 4)
+        let plan = session.plan(from: Vec2(0, 0), to: Vec2(1300, 0), targetWidth: 20)
+        XCTAssertGreaterThanOrEqual(plan.clutchCount, 2)
+        let samples = session.render(plan)
+        // During a lift the cursor must not move at all.
+        for pause in plan.pauses {
+            let inside = samples.filter { $0.t > pause.lowerBound + 0.02 && $0.t < pause.upperBound }
+            if let first = inside.first {
+                XCTAssertTrue(inside.allSatisfy { $0.position == first.position })
+            }
+        }
+        // Short moves need no lift.
+        XCTAssertEqual(session.plan(from: Vec2(0, 0), to: Vec2(150, 40), targetWidth: 20).clutchCount, 0)
+    }
+
+    func testFitLearnsTrackpadStyle() throws {
+        var person = HumanProfile.trackpad
+        person.strokeReach = 380
+        person.accelerationExponent = 1.6
+        let trials = calibrationTrials(person, count: 90, seed: 77)
+        let report = try ProfileFitter.fit(trials)
+        let m = report.measured, s = report.simulated
+
+        XCTAssertGreaterThan(m.clutchFraction, 0.1, "lifts should be detected in the data")
+        XCTAssertTrue(report.notes.contains { if case .clutching = $0 { return true } else { return false } })
+        XCTAssertEqual(report.profile.strokeReach, 380, accuracy: 380 * 0.35)
+        XCTAssertEqual(s.meanClutches, m.meanClutches, accuracy: 0.3)
+        XCTAssertEqual(s.peakToMean, m.peakToMean, accuracy: 0.2)
+        XCTAssertGreaterThan(report.profile.accelerationExponent, 1.3)
+        XCTAssertEqual(report.profile.pollingRate, 90, accuracy: 10)
+
+        // The first stroke of a long move is a swipe, not a bad aim: accuracy should stay sane.
+        XCTAssertLessThan(report.profile.aimErrorAlong, 0.2)
+        let meanMT = Stats.mean(report.realFeatures.map { $0.movementTime })
+        let simMT = Stats.mean(report.simulatedFeatures.map { $0.movementTime })
+        XCTAssertEqual(simMT, meanMT, accuracy: meanMT * 0.15)
+    }
+
+    func testMouseDataDoesNotInventLifts() throws {
+        let report = try ProfileFitter.fit(calibrationTrials(.standard, count: 60, seed: 8))
+        XCTAssertEqual(report.profile.strokeReach, 0)
+        XCTAssertLessThan(report.measured.clutchFraction, 0.1)
+    }
+
+    func testOldProfileFilesStillLoad() throws {
+        // A profile saved before the pointer-device parameters existed.
+        let json = #"{"fittsA": 0.3, "fittsB": 0.05, "pollingRate": 88, "velocitySkew": [0.9, 1.0]}"#
+        let p = try JSONDecoder().decode(HumanProfile.self, from: Data(json.utf8))
+        XCTAssertEqual(p.fittsA, 0.3)
+        XCTAssertEqual(p.pollingRate, 88)
+        XCTAssertEqual(p.velocitySkew, 0.9...1.0)
+        XCTAssertEqual(p.accelerationExponent, HumanProfile.standard.accelerationExponent)
+        XCTAssertEqual(p.strokeReach, 0)
+    }
+
     func testFitRejectsTooLittleData() {
         let trials = calibrationTrials(.standard, count: 4, seed: 1)
         XCTAssertThrowsError(try ProfileFitter.fit(trials))
@@ -99,7 +174,11 @@ final class LearningTests: XCTestCase {
     func testProfileJSONRoundTrip() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("humanmouse-test-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
-        try ProfileStore.save(truth, to: url)
-        XCTAssertEqual(try ProfileStore.load(from: url), truth)
+        var p = truth
+        p.accelerationExponent = 1.7
+        p.strokeReach = 333
+        p.clutchPauseMedian = 0.17
+        try ProfileStore.save(p, to: url)
+        XCTAssertEqual(try ProfileStore.load(from: url), p)
     }
 }

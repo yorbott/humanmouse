@@ -175,6 +175,9 @@ struct AnalysisView: View {
             ("Natuurlijke boog / spreiding", String(format: "%.1f%% / %.1f%%", p.curvatureBias * 100, p.curvatureSD * 100)),
             ("Hand (−1 links … 1 rechts)", String(format: "%.2f", p.handedness)),
             ("Snelheidsprofiel (scheefheid)", String(format: "%.2f – %.2f", p.velocitySkew.lowerBound, p.velocitySkew.upperBound)),
+            ("Cursorversnelling (γ)", String(format: "%.2f", p.accelerationExponent)),
+            ("Bereik per veeg", p.strokeReach > 0 ? String(format: "%.0f pt", p.strokeReach) : "geen optillen"),
+            ("Pauze bij optillen", p.strokeReach > 0 ? String(format: "%.0f ms", p.clutchPauseMedian * 1000) : "–"),
             ("Meetfrequentie", String(format: "%.0f Hz", p.pollingRate)),
             ("Pauze voor klik / klikduur", String(format: "%.0f ms / %.0f ms", p.preClickDwellMedian * 1000, p.clickHoldMedian * 1000)),
         ]
@@ -190,7 +193,29 @@ struct AnalysisView: View {
             return String(format: "Je bewegingstijden volgen afstand en grootte nauwelijks (R² %.2f). Was je afgeleid?", r2)
         case .freeRecording:
             return "Vrije opname: doelen zijn geschat, dus nauwkeurigheid en klikritme zijn niet gemeten. Kalibreren is nauwkeuriger."
+        case let .clutching(fraction):
+            return String(format: "In %.0f%% van je bewegingen til je je vinger of muis op om opnieuw te vegen. Dat wordt nu nagebootst als losse vegen met stilstand ertussen.", fraction * 100)
+        case let .parametersAtLimit(names):
+            return "Deze instellingen staan tegen de grens van wat het model aankan, dus dit aspect lijkt nog niet helemaal op jou: "
+                + names.map(parameterName).joined(separator: ", ")
         }
+    }
+
+    private func parameterName(_ key: String) -> String {
+        let map: [String: String] = [
+            "fittsA": "basistijd",
+            "fittsB": "tijd per bit",
+            "durationSigma": "variatie in tempo",
+            "aimBiasAlong": "te kort mikken",
+            "aimErrorAlong": "spreiding (lengte)",
+            "aimErrorAcross": "spreiding (zijwaarts)",
+            "curvatureSD": "spreiding kromming",
+            "curvatureBias": "natuurlijke boog",
+            "accelerationExponent": "versnelling",
+            "clutchPauseMedian": "pauze bij optillen",
+            "velocitySkew": "snelheidsprofiel",
+        ]
+        return map[key] ?? key
     }
 
     private func dutchLabel(_ label: String) -> String {
@@ -208,6 +233,8 @@ struct AnalysisView: View {
             "1st stroke spread (sideways)": "Spreiding 1e slag (zijwaarts)",
             "Curvature spread": "Spreiding kromming",
             "Mouse report rate": "Meetfrequentie muis",
+            "Peak / mean speed": "Topsnelheid / gemiddelde",
+            "Lifts per movement": "Optillen per beweging",
             "Pause before click": "Pauze voor klik",
             "Click hold": "Klikduur",
         ]

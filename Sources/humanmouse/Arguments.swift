@@ -69,7 +69,7 @@ struct Arguments {
                 p = mine
             } else {
                 guard let named = HumanProfile.named(name) else {
-                    throw CLIError("unknown profile '\(name)' (choose: standard, relaxed, precise, fast, mine)")
+                    throw CLIError("unknown profile '\(name)' (choose: standard, relaxed, precise, fast, trackpad, mine)")
                 }
                 p = named
             }

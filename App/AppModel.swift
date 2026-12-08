@@ -7,7 +7,7 @@ enum SidebarSection: Hashable {
 }
 
 enum ProfileChoice: String, CaseIterable, Identifiable {
-    case standard, relaxed, precise, fast, mine
+    case standard, relaxed, precise, fast, trackpad, mine
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum ProfileChoice: String, CaseIterable, Identifiable {
         case .relaxed: return "Ontspannen"
         case .precise: return "Precies"
         case .fast: return "Snel"
+        case .trackpad: return "Trackpad"
         case .mine: return "Mijn profiel"
         }
     }
@@ -77,6 +78,7 @@ final class AppModel: ObservableObject {
         case .relaxed: p = .relaxed
         case .precise: p = .precise
         case .fast: p = .fast
+        case .trackpad: p = .trackpad
         case .mine: p = personal ?? .standard
         }
         p.speedFactor *= speed

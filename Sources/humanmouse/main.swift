@@ -26,7 +26,7 @@ USAGE
 
 OPTIONS
   --width W        target size in points (default 24; bigger = faster, less careful)
-  --profile NAME   standard | relaxed | precise | fast | mine
+  --profile NAME   standard | relaxed | precise | fast | trackpad | mine
   --profile-file F use a profile saved as JSON
   --speed F        tempo multiplier (e.g. 1.3 = 30% faster)
   --rate HZ        mouse report rate (default 125, gaming mice 500–1000)

@@ -34,21 +34,31 @@ public struct TrialFeatures: Sendable {
     public var distance: Double
     public var width: Double
     public var indexOfDifficulty: Double
-    /// Onset to end of movement (s).
+    /// Onset to end of movement (s), lifts included.
     public var movementTime: Double
-    /// Duration of the first (ballistic) submovement (s).
+    /// Duration of the first aimed submovement (s).
     public var primaryDuration: Double
-    /// Time of peak speed as a fraction of the primary submovement.
+    /// Time of peak speed as a fraction of the first aimed submovement.
     public var peakFraction: Double
-    /// Where the primary submovement ended relative to the target, as a fraction of distance.
+    /// Peak speed / mean speed of the first aimed submovement (1.875 for pure minimum jerk;
+    /// higher with pointer acceleration).
+    public var peakToMean: Double
+    /// Where the first aimed submovement ended relative to the target, as a fraction of
+    /// the distance it had to cover.
     public var primaryErrorAlong: Double
     public var primaryErrorAcross: Double
-    /// Signed maximum lateral deviation of the primary submovement / its chord length.
+    /// Signed maximum lateral deviation of the first aimed submovement / its chord length.
     public var curvature: Double
-    /// Direction of movement (radians, screen coordinates).
+    /// Direction of the aimed movement (radians, screen coordinates).
     public var angle: Double
     public var straightness: Double
+    /// Speed peaks within the aimed phase (1 = one smooth stroke, more = corrections).
     public var speedPeaks: Int
+    /// Times the finger/mouse was lifted to re-position (clutching).
+    public var clutches: Int
+    public var clutchPauses: [Double]
+    /// Lengths (pt) of the strokes before each lift.
+    public var strokeLengths: [Double]
     /// End of movement → button press (s), calibration only.
     public var dwell: Double?
     public var pressDuration: Double?
@@ -59,7 +69,14 @@ public struct TrialFeatures: Sendable {
 
 public enum TrialAnalyzer {
     public static func features(of trial: Trial) -> TrialFeatures? {
-        let s = trial.samples
+        // A still device sends no reports: drop repeated positions, so real recordings
+        // and generated movements are measured on the same footing.
+        var s: [TrajectorySample] = []
+        s.reserveCapacity(trial.samples.count)
+        for x in trial.samples {
+            if let last = s.last, last.position.distance(to: x.position) < 0.01 { continue }
+            s.append(x)
+        }
         guard s.count >= 6 else { return nil }
         let speeds = TrajectoryStats.smoothedSpeeds(s, window: 2)
         guard let peak = speeds.max(), peak > 60 else { return nil }
@@ -70,53 +87,12 @@ public enum TrialAnalyzer {
         let o = max(0, onsetIndex - 1)
         let e = min(s.count - 1, endIndex + 1)
 
-        let startPos = s[o].position
         let target = trial.target
+        let startPos = s[o].position
         let distance = startPos.distance(to: target)
         guard distance > 20 else { return nil }
-        let dir = (target - startPos) / distance
-        let side = dir.perpendicular
         let movementTime = s[e].t - s[o].t
         guard movementTime > 0.05 else { return nil }
-
-        // Peak speed, then the end of the primary submovement: the speed minimum that is
-        // followed by a clear re-acceleration (a corrective submovement), or the movement end.
-        var peakIndex = o
-        for i in o...e where speeds[i] > speeds[peakIndex] { peakIndex = i }
-        var runningMin = peakIndex
-        var primaryEnd = e
-        if peakIndex < e {
-            for i in (peakIndex + 1)...e {
-                if speeds[i] < speeds[runningMin] { runningMin = i }
-                if speeds[runningMin] < 0.6 * peak && speeds[i] - speeds[runningMin] > 0.08 * peak {
-                    primaryEnd = runningMin
-                    break
-                }
-            }
-        }
-        let primaryDuration = s[primaryEnd].t - s[o].t
-        guard primaryDuration > 0.03 else { return nil }
-        let peakFraction = (s[peakIndex].t - s[o].t) / primaryDuration
-
-        let p1 = s[primaryEnd].position
-        let err = p1 - target
-        let errorAlong = err.dot(dir) / distance
-        let errorAcross = err.dot(side) / distance
-
-        // Curvature of the primary stroke relative to its own chord (same sign convention
-        // as Submovement: positive bulges towards chord.perpendicular).
-        var curvature = 0.0
-        let chord = p1 - startPos
-        let chordLength = chord.length
-        if chordLength > 10 && primaryEnd > o {
-            let cp = chord.normalized.perpendicular
-            var best = 0.0
-            for j in o...primaryEnd {
-                let dev = (s[j].position - startPos).dot(cp)
-                if abs(dev) > abs(best) { best = dev }
-            }
-            curvature = best / chordLength
-        }
 
         var path = 0.0
         var intervals: [Double] = []
@@ -125,7 +101,75 @@ public enum TrialAnalyzer {
             let dt = s[j].t - s[j - 1].t
             if dt > 0 && dt < 0.05 { intervals.append(dt) }
         }
-        let straightness = path > 0 ? s[o].position.distance(to: s[e].position) / path : 1
+        let straightness = path > 0 ? startPos.distance(to: s[e].position) / path : 1
+        let typicalInterval = Stats.median(intervals) ?? 0.008
+        let liftGap = max(0.035, 3.5 * typicalInterval)
+
+        // Lifts: a gap in the reports while the target is still far away. (Short stops
+        // near the target are pauses between corrections, not lifts.)
+        var strokeStart = o
+        var clutchPauses: [Double] = []
+        var strokeLengths: [Double] = []
+        for j in (o + 1)...e {
+            let gap = s[j].t - s[j - 1].t
+            guard gap > liftGap else { continue }
+            if s[j - 1].position.distance(to: target) > 0.25 * distance {
+                clutchPauses.append(gap)
+                strokeLengths.append(s[strokeStart].position.distance(to: s[j - 1].position))
+                strokeStart = j
+            }
+        }
+
+        // The aimed phase starts after the last lift.
+        let a = strokeStart
+        let aimStart = a > o ? s[a - 1].position : startPos
+        let aimStartTime = a > o ? s[a].t - typicalInterval : s[o].t
+        let aimDistance = aimStart.distance(to: target)
+        guard aimDistance > 5, e > a + 1 else { return nil }
+        let dir = (target - aimStart) / aimDistance
+        let side = dir.perpendicular
+
+        // Peak speed, then the end of the first aimed submovement: the speed minimum that is
+        // followed by a clear re-acceleration (a correction), or the movement end.
+        var peakIndex = a
+        for i in a...e where speeds[i] > speeds[peakIndex] { peakIndex = i }
+        let aimPeak = speeds[peakIndex]
+        var runningMin = peakIndex
+        var primaryEnd = e
+        if peakIndex < e {
+            for i in (peakIndex + 1)...e {
+                if speeds[i] < speeds[runningMin] { runningMin = i }
+                if speeds[runningMin] < 0.6 * aimPeak && speeds[i] - speeds[runningMin] > 0.08 * aimPeak {
+                    primaryEnd = runningMin
+                    break
+                }
+            }
+        }
+        let primaryDuration = s[primaryEnd].t - aimStartTime
+        guard primaryDuration > 0.03 else { return nil }
+        let peakFraction = clamp((s[peakIndex].t - aimStartTime) / primaryDuration, 0, 1)
+
+        let p1 = s[primaryEnd].position
+        let err = p1 - target
+        let errorAlong = err.dot(dir) / aimDistance
+        let errorAcross = err.dot(side) / aimDistance
+
+        // Curvature of the first aimed stroke relative to its own chord (same sign
+        // convention as Submovement: positive bulges towards chord.perpendicular).
+        var curvature = 0.0
+        let chord = p1 - aimStart
+        let chordLength = chord.length
+        if chordLength > 10 && primaryEnd > a {
+            let cp = chord.normalized.perpendicular
+            var best = 0.0
+            for j in a...primaryEnd {
+                let dev = (s[j].position - aimStart).dot(cp)
+                if abs(dev) > abs(best) { best = dev }
+            }
+            curvature = best / chordLength
+        }
+        let meanSpeed = chordLength / primaryDuration
+        let peakToMean = meanSpeed > 1 ? aimPeak / meanSpeed : 1.875
 
         var dwell: Double? = nil
         if let press = trial.pressTime {
@@ -139,12 +183,16 @@ public enum TrialAnalyzer {
             movementTime: movementTime,
             primaryDuration: primaryDuration,
             peakFraction: peakFraction,
+            peakToMean: peakToMean,
             primaryErrorAlong: errorAlong,
             primaryErrorAcross: errorAcross,
             curvature: curvature,
-            angle: (target - startPos).angle,
+            angle: (target - aimStart).angle,
             straightness: straightness,
-            speedPeaks: TrajectoryStats(Array(s[o...e])).speedPeaks,
+            speedPeaks: TrajectoryStats(Array(s[a...e])).speedPeaks,
+            clutches: clutchPauses.count,
+            clutchPauses: clutchPauses,
+            strokeLengths: strokeLengths,
             dwell: dwell,
             pressDuration: trial.pressDuration,
             reportIntervals: intervals)
@@ -179,6 +227,15 @@ public struct MotionMetrics: Sendable {
     public var dwellSigma: Double?
     public var pressMedian: Double?
     public var pressSigma: Double?
+    /// Mean peak/mean speed ratio of the first aimed stroke.
+    public var peakToMean: Double
+    /// Mean number of lifts per movement, and the share of movements with at least one.
+    public var meanClutches: Double
+    public var clutchFraction: Double
+    public var strokeLengthMedian: Double?
+    public var strokeLengthSigma: Double?
+    public var clutchPauseMedian: Double?
+    public var clutchPauseSigma: Double?
 
     public init(_ f: [TrialFeatures]) {
         trials = f.count
@@ -235,6 +292,16 @@ public struct MotionMetrics: Sendable {
         let presses = f.compactMap { $0.pressDuration }.filter { $0 > 0.01 }
         pressMedian = Stats.median(presses)
         pressSigma = presses.count >= 5 ? Stats.sd(presses.map { log($0) }) : nil
+
+        peakToMean = Stats.mean(f.map { $0.peakToMean })
+        meanClutches = Stats.mean(f.map { Double($0.clutches) })
+        clutchFraction = f.isEmpty ? 0 : Double(f.filter { $0.clutches > 0 }.count) / Double(f.count)
+        let strokes = f.flatMap { $0.strokeLengths }.filter { $0 > 20 }
+        strokeLengthMedian = Stats.median(strokes)
+        strokeLengthSigma = strokes.count >= 4 ? Stats.sd(strokes.map { log($0) }) : nil
+        let lifts = f.flatMap { $0.clutchPauses }
+        clutchPauseMedian = Stats.median(lifts)
+        clutchPauseSigma = lifts.count >= 4 ? Stats.sd(lifts.map { log($0) }) : nil
     }
 }
 
@@ -256,9 +323,18 @@ public enum FitNote: Sendable, CustomStringConvertible {
     case littleVariety
     case weakFitts(r2: Double)
     case freeRecording
+    /// The finger/mouse was lifted mid-movement in this share of movements.
+    case clutching(fraction: Double)
+    /// These parameters ended at the edge of their plausible range: the model could not
+    /// fully reproduce this aspect of the data.
+    case parametersAtLimit([String])
 
     public var description: String {
         switch self {
+        case let .clutching(fraction):
+            return String(format: "Lifting detected in %.0f%% of movements (trackpad or repositioned mouse); modelled as separate strokes.", fraction * 100)
+        case let .parametersAtLimit(names):
+            return "At the edge of the plausible range (the model cannot fully match this yet): " + names.joined(separator: ", ")
         case .littleVariety:
             return "Little variety in distance/target size: the speed (Fitts) estimate is uncertain."
         case let .weakFitts(r2):
@@ -289,7 +365,22 @@ public struct FitReport: Sendable {
 public enum ProfileFitter {
     public static let minimumTrials = 12
 
-    public static func fit(_ trials: [Trial], base: HumanProfile = .standard, iterations: Int = 6, seed: UInt64 = 1) throws -> FitReport {
+    /// Plausible range per fitted parameter. A value pinned at an edge means the data
+    /// asked for something the model cannot express; it is reported, not hidden.
+    static let limits: [(name: String, key: WritableKeyPath<HumanProfile, Double>, range: ClosedRange<Double>)] = [
+        ("fittsA", \HumanProfile.fittsA, 0...0.6),
+        ("fittsB", \HumanProfile.fittsB, 0.02...0.4),
+        ("durationSigma", \HumanProfile.durationSigma, 0.02...0.45),
+        ("aimBiasAlong", \HumanProfile.aimBiasAlong, -0.3...0.2),
+        ("aimErrorAlong", \HumanProfile.aimErrorAlong, 0.01...0.3),
+        ("aimErrorAcross", \HumanProfile.aimErrorAcross, 0.005...0.15),
+        ("curvatureSD", \HumanProfile.curvatureSD, 0.005...0.2),
+        ("curvatureBias", \HumanProfile.curvatureBias, -0.15...0.15),
+        ("accelerationExponent", \HumanProfile.accelerationExponent, 0.8...2.5),
+        ("clutchPauseMedian", \HumanProfile.clutchPauseMedian, 0.02...0.8),
+    ]
+
+    public static func fit(_ trials: [Trial], base: HumanProfile = .standard, iterations: Int = 8, seed: UInt64 = 1) throws -> FitReport {
         let real = trials.compactMap(TrialAnalyzer.features)
         guard real.count >= minimumTrials else {
             throw FitError.notEnoughData(usable: real.count, needed: minimumTrials)
@@ -300,18 +391,36 @@ public enum ProfileFitter {
 
         var p = base
         p.speedFactor = 1
+        func set(_ key: WritableKeyPath<HumanProfile, Double>, _ value: Double) {
+            guard value.isFinite else { return }
+            if let limit = limits.first(where: { $0.key == key }) {
+                p[keyPath: key] = clamp(value, limit.range.lowerBound, limit.range.upperBound)
+            } else {
+                p[keyPath: key] = value
+            }
+        }
 
         // Direct estimates.
         if m.reportRate >= 30 && m.reportRate <= 2000 {
             p.pollingRate = m.reportRate
             p.pollingJitter = m.reportJitter
         }
-        p.fittsA = clamp(m.fittsA * 0.9, 0, 0.4)
-        p.fittsB = clamp(m.fittsB * 0.85, 0.03, 0.4)
-        p.aimBiasAlong = clamp(m.errorAlongMean, -0.2, 0.15)
-        p.aimErrorAlong = clamp(m.errorAlongSD, 0.01, 0.2)
-        p.aimErrorAcross = clamp(m.errorAcrossSD, 0.005, 0.1)
-        p.curvatureSD = clamp(m.curvatureResidualSD, 0.005, 0.15)
+        let clutching = m.clutchFraction >= 0.1 && m.strokeLengthMedian != nil
+        if clutching, let reach = m.strokeLengthMedian {
+            p.strokeReach = clamp(reach, 80, 3000)
+            if let sigma = m.strokeLengthSigma { p.strokeReachSigma = clamp(sigma, 0.05, 0.6) }
+            if let pause = m.clutchPauseMedian { set(\.clutchPauseMedian, pause) }
+            if let sigma = m.clutchPauseSigma { p.clutchPauseSigma = clamp(sigma, 0.05, 1.0) }
+            notes.append(.clutching(fraction: m.clutchFraction))
+        } else {
+            p.strokeReach = 0
+        }
+        set(\.fittsA, m.fittsA * 0.9)
+        set(\.fittsB, m.fittsB * 0.85)
+        set(\.aimBiasAlong, m.errorAlongMean)
+        set(\.aimErrorAlong, m.errorAlongSD)
+        set(\.aimErrorAcross, m.errorAcrossSD)
+        set(\.curvatureSD, m.curvatureResidualSD)
         var curveBias = -m.curvatureCos
         var curveSin = m.curvatureSin
         applyCurvature(&p, bias: curveBias, sinTerm: curveSin)
@@ -328,7 +437,8 @@ public enum ProfileFitter {
             if let s = m.dwellSigma { p.preClickDwellSigma = clamp(s, 0.05, 1.2) }
         }
 
-        // Simulated-moments refinement.
+        // Simulated-moments refinement: generate the same movements, measure them with the
+        // same code, and nudge every parameter towards matching your statistics.
         var sim = m
         var simFeatures: [TrialFeatures] = []
         for _ in 0..<max(1, iterations) {
@@ -336,45 +446,49 @@ public enum ProfileFitter {
             guard simFeatures.count >= minimumTrials / 2 else { break }
             sim = MotionMetrics(simFeatures)
 
-            if sim.fittsB > 0.005 {
-                p.fittsB = clamp(p.fittsB * damped(m.fittsB / sim.fittsB), 0.03, 0.4)
-            }
-            p.fittsA = clamp(p.fittsA + 0.8 * (m.fittsA - sim.fittsA), 0, 0.4)
+            if sim.fittsB > 0.005 { set(\.fittsB, p.fittsB * damped(m.fittsB / sim.fittsB)) }
+            set(\.fittsA, p.fittsA + 0.8 * (m.fittsA - sim.fittsA))
             if sim.movementTimeSigma > 0.005 {
-                p.durationSigma = clamp(p.durationSigma * damped(m.movementTimeSigma / sim.movementTimeSigma), 0.02, 0.45)
+                set(\.durationSigma, p.durationSigma * damped(m.movementTimeSigma / sim.movementTimeSigma))
             }
-            p.aimBiasAlong = clamp(p.aimBiasAlong + 0.8 * (m.errorAlongMean - sim.errorAlongMean), -0.2, 0.15)
-            if sim.errorAlongSD > 1e-4 {
-                p.aimErrorAlong = clamp(p.aimErrorAlong * damped(m.errorAlongSD / sim.errorAlongSD), 0.01, 0.2)
-            }
-            if sim.errorAcrossSD > 1e-4 {
-                p.aimErrorAcross = clamp(p.aimErrorAcross * damped(m.errorAcrossSD / sim.errorAcrossSD), 0.005, 0.1)
-            }
+            set(\.aimBiasAlong, p.aimBiasAlong + 0.8 * (m.errorAlongMean - sim.errorAlongMean))
+            if sim.errorAlongSD > 1e-4 { set(\.aimErrorAlong, p.aimErrorAlong * damped(m.errorAlongSD / sim.errorAlongSD)) }
+            if sim.errorAcrossSD > 1e-4 { set(\.aimErrorAcross, p.aimErrorAcross * damped(m.errorAcrossSD / sim.errorAcrossSD)) }
             if sim.curvatureResidualSD > 1e-4 {
-                p.curvatureSD = clamp(p.curvatureSD * damped(m.curvatureResidualSD / sim.curvatureResidualSD), 0.005, 0.15)
+                set(\.curvatureSD, p.curvatureSD * damped(m.curvatureResidualSD / sim.curvatureResidualSD))
             }
             curveBias += 0.8 * (-m.curvatureCos + sim.curvatureCos)
             curveSin += 0.8 * (m.curvatureSin - sim.curvatureSin)
             applyCurvature(&p, bias: curveBias, sinTerm: curveSin)
             // Peak fraction rises with the skew exponent by roughly 0.4 per unit.
-            skewCenter = clamp(skewCenter + 2.5 * (m.peakFraction - sim.peakFraction), 0.5, 1.3)
+            skewCenter = clamp(skewCenter + 2.5 * (m.peakFraction - sim.peakFraction), 0.45, 1.35)
             if sim.peakFractionSD > 1e-4 {
                 skewHalfWidth = clamp(skewHalfWidth * damped(m.peakFractionSD / sim.peakFractionSD), 0.02, 0.2)
             }
             p.velocitySkew = skewRange(center: skewCenter, halfWidth: skewHalfWidth)
+            // A peakier speed profile than minimum jerk means stronger pointer acceleration.
+            set(\.accelerationExponent, p.accelerationExponent + 0.9 * (m.peakToMean - sim.peakToMean))
+            if clutching {
+                p.strokeReach = clamp(p.strokeReach * damped((sim.meanClutches + 0.05) / (m.meanClutches + 0.05)), 80, 3000)
+                if let measuredPause = m.clutchPauseMedian, let generatedPause = sim.clutchPauseMedian, generatedPause > 0 {
+                    set(\.clutchPauseMedian, p.clutchPauseMedian * damped(measuredPause / generatedPause))
+                }
+            }
         }
         simFeatures = simulateFeatures(usable, profile: p, seed: seed &+ 1000)
         if simFeatures.count >= 3 { sim = MotionMetrics(simFeatures) }
 
-        if m.idRange < 1.5 {
-            notes.append(.littleVariety)
+        if m.idRange < 1.5 { notes.append(.littleVariety) }
+        if m.fittsR2 < 0.3 { notes.append(.weakFitts(r2: m.fittsR2)) }
+        if !trials.contains(where: { $0.isLabeled }) { notes.append(.freeRecording) }
+        var pinned = limits.filter { limit in
+            let v = p[keyPath: limit.key]
+            return abs(v - limit.range.lowerBound) < 1e-9 || abs(v - limit.range.upperBound) < 1e-9
+        }.map { $0.name }
+        if p.velocitySkew.lowerBound <= 0.45 + 1e-9 || p.velocitySkew.upperBound >= 1.35 - 1e-9 {
+            pinned.append("velocitySkew")
         }
-        if m.fittsR2 < 0.3 {
-            notes.append(.weakFitts(r2: m.fittsR2))
-        }
-        if !trials.contains(where: { $0.isLabeled }) {
-            notes.append(.freeRecording)
-        }
+        if !pinned.isEmpty { notes.append(.parametersAtLimit(pinned)) }
 
         // Example pairs for drawing.
         let session = MotionSession(profile: p, seed: seed &+ 2000)
@@ -410,7 +524,7 @@ public enum ProfileFitter {
 
     private static func applyCurvature(_ p: inout HumanProfile, bias: Double, sinTerm: Double) {
         // Model: c = −bias·cos θ + 0.5·bias·handedness·sin θ.
-        p.curvatureBias = clamp(bias, -0.12, 0.12)
+        p.curvatureBias = clamp(bias, -0.15, 0.15)
         if abs(p.curvatureBias) > 0.004 {
             p.handedness = clamp(sinTerm / (0.5 * p.curvatureBias), -1, 1)
         }
@@ -553,6 +667,8 @@ public enum LearnReportFormatter {
             ("1st stroke spread (along)", pct(m.errorAlongSD), pct(s.errorAlongSD)),
             ("1st stroke spread (sideways)", pct(m.errorAcrossSD), pct(s.errorAcrossSD)),
             ("Curvature spread", pct(m.curvatureResidualSD), pct(s.curvatureResidualSD)),
+            ("Peak / mean speed", String(format: "%.2f", m.peakToMean), String(format: "%.2f", s.peakToMean)),
+            ("Lifts per movement", String(format: "%.2f", m.meanClutches), String(format: "%.2f", s.meanClutches)),
             ("Mouse report rate", String(format: "%.0f Hz", m.reportRate), String(format: "%.0f Hz", s.reportRate)),
         ]
         if let d = m.dwellMedian, let sd = s.dwellMedian { rows.append(("Pause before click", ms(d), ms(sd))) }

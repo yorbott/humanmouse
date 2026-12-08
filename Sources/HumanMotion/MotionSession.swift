@@ -51,7 +51,10 @@ public final class MotionSession {
             let next = min(t + nextReportInterval(), end)
             let dt = next - t
             t = next
-            let offset = noise.step(dt: dt, velocity: plan.velocity(at: t), profile: profile, rng: &rng)
+            // While the finger/mouse is lifted the sensor reports nothing: no tremor, no drift.
+            let offset = plan.isPaused(at: t)
+                ? noise.offset
+                : noise.step(dt: dt, velocity: plan.velocity(at: t), profile: profile, rng: &rng)
             samples.append(TrajectorySample(t: t, position: plan.position(at: t) + offset))
         }
         return samples
