@@ -1,0 +1,113 @@
+import Foundation
+import HumanMotion
+
+let usage = """
+humanmouse — human-like mouse movement for macOS (Intel and Apple Silicon)
+
+USAGE
+  humanmouse move X Y                 move the cursor to (X, Y)
+  humanmouse click X Y [--right] [--double]
+                                      move to (X, Y) and click
+  humanmouse drag X1 Y1 X2 Y2         move to (X1, Y1), press, drag to (X2, Y2), release
+  humanmouse demo [--count N]         move between random points on the main display (no clicks)
+  humanmouse record [--seconds S] [--csv out.csv] [--svg out.svg]
+                                      record your own mouse movement for comparison
+  humanmouse check                    check (and request) the Accessibility permission
+
+  humanmouse simulate X0 Y0 X1 Y1 [--runs N] [--svg out.svg] [--csv out.csv]
+                                      generate trajectories without moving the cursor
+  humanmouse stats file.csv           kinematic statistics of a recorded/simulated trajectory
+  humanmouse plot file.csv [more.csv ...] --svg out.svg
+                                      render CSV trajectories as an SVG
+
+OPTIONS
+  --width W        target size in points (default 24; bigger = faster, less careful)
+  --profile NAME   standard | relaxed | precise | fast
+  --speed F        tempo multiplier (e.g. 1.3 = 30% faster)
+  --rate HZ        mouse report rate (default 125, gaming mice 500–1000)
+  --hand left|right
+  --seed N         reproduce an exact movement
+  --no-guard       do not abort when you move the real mouse during playback
+
+Coordinates are macOS global points: (0, 0) is the top-left of the main display.
+Stop any time with Ctrl-C, or just grab the mouse: playback aborts when it detects you.
+"""
+
+let args = Arguments(Array(CommandLine.arguments.dropFirst()))
+
+guard let command = args.positional.first, !args.flags.contains("help") else {
+    print(usage)
+    exit(0)
+}
+
+var commandArgs = args
+commandArgs.positional.removeFirst()
+
+do {
+    let profile = try commandArgs.profile()
+    let session = MotionSession(profile: profile, seed: try commandArgs.seed())
+
+    switch command {
+    case "simulate":
+        try runSimulate(commandArgs, session: session)
+    case "stats":
+        try runStats(commandArgs)
+    case "plot":
+        try runPlot(commandArgs)
+    case "move", "click", "drag", "demo", "record", "check":
+        #if os(macOS)
+        try runMacCommand(command, commandArgs, session: session)
+        #else
+        throw CLIError("'\(command)' only works on macOS; 'simulate', 'stats' and 'plot' work everywhere")
+        #endif
+    case "help":
+        print(usage)
+    default:
+        throw CLIError("unknown command '\(command)'. Run 'humanmouse help'.")
+    }
+} catch {
+    FileHandle.standardError.write("error: \(error)\n".data(using: .utf8)!)
+    exit(1)
+}
+
+// MARK: - Portable commands
+
+func runSimulate(_ args: Arguments, session: MotionSession) throws {
+    let n = try args.numbers(4, usage: "humanmouse simulate X0 Y0 X1 Y1 [--runs N] [--svg out.svg] [--csv out.csv]")
+    let origin = Vec2(n[0], n[1])
+    let target = Vec2(n[2], n[3])
+    let width = try args.double("width") ?? 24
+    let runs = try max(1, min(args.int("runs") ?? 5, 50))
+
+    print("seed \(session.seed)")
+    var trajectories: [[TrajectorySample]] = []
+    for i in 0..<runs {
+        // Each run starts at the origin with the noise state carried over, like repeated trials.
+        var samples = [TrajectorySample(t: 0, position: origin)]
+        samples += session.move(from: origin, to: target, targetWidth: width)
+        trajectories.append(samples)
+        print("run \(i + 1): \(TrajectoryStats(samples))")
+    }
+    if let csv = args.options["csv"] { try writeFile(csv, TrajectoryCSV.encode(trajectories[0])) }
+    if let svg = args.options["svg"] {
+        try writeFile(svg, SVGRenderer.render(
+            trajectories, target: target, targetWidth: width,
+            title: "humanmouse simulate — \(runs) runs, seed \(session.seed)"))
+    }
+}
+
+func runStats(_ args: Arguments) throws {
+    guard !args.positional.isEmpty else { throw CLIError("usage: humanmouse stats file.csv") }
+    for path in args.positional {
+        let samples = TrajectoryCSV.decode(try readFile(path))
+        print("\(path): \(TrajectoryStats(samples))")
+    }
+}
+
+func runPlot(_ args: Arguments) throws {
+    guard !args.positional.isEmpty, let out = args.options["svg"] else {
+        throw CLIError("usage: humanmouse plot file.csv [more.csv ...] --svg out.svg")
+    }
+    let trajectories = try args.positional.map { TrajectoryCSV.decode(try readFile($0)) }
+    try writeFile(out, SVGRenderer.render(trajectories, title: args.positional.joined(separator: ", ")))
+}

@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: macOS (universal Intel + Apple Silicon)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - name: Test
+        run: swift test
+      - name: Build universal binary
+        run: make universal
+      - name: Check both architectures are present
+        run: lipo -archs dist/humanmouse | grep -q x86_64 && lipo -archs dist/humanmouse | grep -q arm64
+      - name: Smoke test (simulation only, no cursor movement)
+        run: |
+          ./dist/humanmouse simulate 120 620 1100 180 --runs 8 --seed 42 --svg example.svg --csv example.csv
+          ./dist/humanmouse stats example.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: humanmouse-universal
+          path: |
+            dist/humanmouse
+            example.svg
+
+  linux:
+    name: Linux (portable motion core)
+    runs-on: ubuntu-latest
+    container: swift:5.10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test

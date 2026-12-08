@@ -1,0 +1,105 @@
+import Foundation
+
+/// A timestamped cursor position. `t` is seconds from the start of the sequence.
+public struct TrajectorySample: Sendable, Equatable {
+    public var t: Double
+    public var position: Vec2
+
+    public init(t: Double, position: Vec2) {
+        self.t = t
+        self.position = position
+    }
+}
+
+/// Stateful generator for a "virtual hand": keeps one random stream and one noise
+/// state across movements, hovers and clicks, so a sequence of actions is continuous.
+public final class MotionSession {
+    public var profile: HumanProfile
+    public let seed: UInt64
+    private var rng: HumanRNG
+    private var noise: MotorNoise
+
+    public init(profile: HumanProfile = .standard, seed: UInt64? = nil) {
+        let s = seed ?? UInt64.random(in: 0...UInt64.max)
+        self.profile = profile
+        self.seed = s
+        var r = HumanRNG(seed: s)
+        self.noise = MotorNoise(profile: profile, rng: &r)
+        self.rng = r
+    }
+
+    /// Plans a movement from the actual cursor position to `target`.
+    /// The noise currently displacing the cursor is subtracted, so the intended path
+    /// starts where the "hand" really is and the first sample does not jump.
+    public func plan(from cursor: Vec2, to target: Vec2, targetWidth: Double) -> MovementPlan {
+        TrajectoryPlanner.plan(
+            from: cursor - noise.offset,
+            to: target,
+            targetWidth: targetWidth,
+            profile: profile,
+            rng: &rng)
+    }
+
+    /// Samples a plan at the mouse's report rate and adds neuromotor noise.
+    public func render(_ plan: MovementPlan) -> [TrajectorySample] {
+        var samples: [TrajectorySample] = []
+        let end = plan.duration
+        guard end > 0 else { return samples }
+        samples.reserveCapacity(Int(end * profile.pollingRate) + 4)
+        var t = 0.0
+        while t < end {
+            let next = min(t + nextReportInterval(), end)
+            let dt = next - t
+            t = next
+            let offset = noise.step(dt: dt, velocity: plan.velocity(at: t), profile: profile, rng: &rng)
+            samples.append(TrajectorySample(t: t, position: plan.position(at: t) + offset))
+        }
+        return samples
+    }
+
+    public func move(from cursor: Vec2, to target: Vec2, targetWidth: Double = 24) -> [TrajectorySample] {
+        render(plan(from: cursor, to: target, targetWidth: targetWidth))
+    }
+
+    /// A resting hand for `duration` seconds: only tremor and drift remain. After pixel
+    /// quantisation this is mostly stillness with an occasional one-pixel creep.
+    public func hover(at cursor: Vec2, duration: Double) -> [TrajectorySample] {
+        var samples: [TrajectorySample] = []
+        let intended = cursor - noise.offset
+        var t = 0.0
+        while t < duration {
+            let next = min(t + nextReportInterval(), duration)
+            let dt = next - t
+            t = next
+            let offset = noise.step(dt: dt, velocity: .zero, profile: profile, rng: &rng)
+            samples.append(TrajectorySample(t: t, position: intended + offset))
+        }
+        return samples
+    }
+
+    public func nextReportInterval() -> Double {
+        let mean = 1 / max(profile.pollingRate, 1)
+        return max(mean * 0.25, rng.gaussian(mean: mean, sd: profile.pollingJitter))
+    }
+
+    public func preClickDwell() -> Double {
+        min(1.5, rng.logNormal(median: profile.preClickDwellMedian, sigma: profile.preClickDwellSigma))
+    }
+
+    public func clickHold() -> Double {
+        min(0.4, max(0.03, rng.logNormal(median: profile.clickHoldMedian, sigma: profile.clickHoldSigma)))
+    }
+
+    public func doubleClickGap() -> Double {
+        min(0.3, max(0.04, rng.logNormal(median: profile.doubleClickGapMedian, sigma: profile.doubleClickGapSigma)))
+    }
+
+    /// A natural pause between actions (s).
+    public func thinkingPause(median: Double = 0.45) -> Double {
+        min(4, rng.logNormal(median: median, sigma: 0.5))
+    }
+
+    public func uniform(_ range: ClosedRange<Double>) -> Double {
+        rng.uniform(range)
+    }
+}

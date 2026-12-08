@@ -1,0 +1,218 @@
+#if os(macOS)
+import ApplicationServices
+import CoreGraphics
+import Foundation
+import HumanMotion
+
+enum DriverError: Error, CustomStringConvertible {
+    case notTrusted
+    case userTookOver
+    case eventCreationFailed
+
+    var description: String {
+        switch self {
+        case .notTrusted:
+            return """
+            this program is not allowed to control the mouse.
+              Open System Settings → Privacy & Security → Accessibility and enable your terminal
+              (or the humanmouse binary), then run again. 'humanmouse check' opens the prompt.
+            """
+        case .userTookOver:
+            return "stopped: you moved the mouse yourself (use --no-guard to disable this check)"
+        case .eventCreationFailed:
+            return "could not create a CGEvent"
+        }
+    }
+}
+
+/// Button currently held by the driver, so a Ctrl-C never leaves a button stuck down.
+private var heldButtonForSignal: CGMouseButton? = nil
+
+func installInterruptHandler() {
+    signal(SIGINT) { _ in
+        if let button = heldButtonForSignal {
+            let location = CGEvent(source: nil)?.location ?? .zero
+            let type: CGEventType
+            switch button {
+            case .left: type = .leftMouseUp
+            case .right: type = .rightMouseUp
+            default: type = .otherMouseUp
+            }
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: button)?
+                .post(tap: .cghidEventTap)
+        }
+        exit(130)
+    }
+}
+
+/// Posts trajectories as real HID-level mouse events with precise timing.
+final class MacMouseDriver {
+    private let source: CGEventSource?
+    private let backingScale: Double
+    private let desktop: CGRect
+    private(set) var lastPosted: CGPoint
+    private var heldButton: CGMouseButton? = nil {
+        didSet { heldButtonForSignal = heldButton }
+    }
+    private var deltaRemainder = CGPoint.zero
+    private var guardStrikes = 0
+    var guardEnabled = true
+
+    init() {
+        // Share button/modifier state with the real HID input, so clicks and drags
+        // combine correctly with whatever the user is holding.
+        source = CGEventSource(stateID: .hidSystemState)
+        backingScale = MacMouseDriver.mainBackingScale()
+        desktop = MacMouseDriver.desktopBounds()
+        lastPosted = MacMouseDriver.currentLocation()
+    }
+
+    // MARK: System queries
+
+    static func isTrusted(prompt: Bool) -> Bool {
+        let options = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
+    }
+
+    static func currentLocation() -> CGPoint {
+        CGEvent(source: nil)?.location ?? .zero
+    }
+
+    static func mainBackingScale() -> Double {
+        guard let mode = CGDisplayCopyDisplayMode(CGMainDisplayID()), mode.width > 0 else { return 1 }
+        return max(1, Double(mode.pixelWidth) / Double(mode.width))
+    }
+
+    static func mainDisplayBounds() -> CGRect {
+        CGDisplayBounds(CGMainDisplayID())
+    }
+
+    static func desktopBounds() -> CGRect {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return mainDisplayBounds() }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return mainDisplayBounds() }
+        return ids.prefix(Int(count)).reduce(CGRect.null) { $0.union(CGDisplayBounds($1)) }
+    }
+
+    // MARK: Playback
+
+    /// Re-reads the real cursor position before a new action.
+    @discardableResult
+    func syncCursor() -> Vec2 {
+        lastPosted = MacMouseDriver.currentLocation()
+        deltaRemainder = .zero
+        guardStrikes = 0
+        return Vec2(Double(lastPosted.x), Double(lastPosted.y))
+    }
+
+    var cursor: Vec2 { Vec2(Double(lastPosted.x), Double(lastPosted.y)) }
+
+    func play(_ samples: [TrajectorySample]) throws {
+        let start = DispatchTime.now().uptimeNanoseconds
+        for sample in samples {
+            sleep(until: start + UInt64(max(0, sample.t) * 1e9))
+            let p = snap(sample.position)
+            if p == lastPosted { continue }
+            try checkForUserInput()
+            try postMove(to: p)
+        }
+    }
+
+    func press(_ button: CGMouseButton, clickState: Int64 = 1) throws {
+        let type: CGEventType
+        switch button {
+        case .left: type = .leftMouseDown
+        case .right: type = .rightMouseDown
+        default: type = .otherMouseDown
+        }
+        try postButton(type, button, clickState: clickState)
+        heldButton = button
+    }
+
+    func release(_ button: CGMouseButton, clickState: Int64 = 1) throws {
+        let type: CGEventType
+        switch button {
+        case .left: type = .leftMouseUp
+        case .right: type = .rightMouseUp
+        default: type = .otherMouseUp
+        }
+        try postButton(type, button, clickState: clickState)
+        heldButton = nil
+    }
+
+    /// Releases a button left down by an aborted action.
+    func releaseHeldButton() {
+        if let b = heldButton { try? release(b) }
+    }
+
+    // MARK: Internals
+
+    /// Snap to the physical pixel grid and keep the cursor on the desktop.
+    private func snap(_ v: Vec2) -> CGPoint {
+        var x = (v.x * backingScale).rounded() / backingScale
+        var y = (v.y * backingScale).rounded() / backingScale
+        if !desktop.isNull {
+            x = min(max(x, Double(desktop.minX)), Double(desktop.maxX) - 1)
+            y = min(max(y, Double(desktop.minY)), Double(desktop.maxY) - 1)
+        }
+        return CGPoint(x: x, y: y)
+    }
+
+    private func checkForUserInput() throws {
+        guard guardEnabled else { return }
+        let actual = MacMouseDriver.currentLocation()
+        let gap = hypot(Double(actual.x - lastPosted.x), Double(actual.y - lastPosted.y))
+        if gap > 6 {
+            guardStrikes += 1
+            if guardStrikes >= 2 { throw DriverError.userTookOver }
+        } else {
+            guardStrikes = 0
+        }
+    }
+
+    private func postMove(to p: CGPoint) throws {
+        let type: CGEventType
+        let button: CGMouseButton
+        switch heldButton {
+        case .some(.left): type = .leftMouseDragged; button = .left
+        case .some(.right): type = .rightMouseDragged; button = .right
+        case .some(let other): type = .otherMouseDragged; button = other
+        case .none: type = .mouseMoved; button = .left
+        }
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button) else {
+            throw DriverError.eventCreationFailed
+        }
+        // Real devices report integer deltas; carry the fractional part forward.
+        let dx = p.x - lastPosted.x + deltaRemainder.x
+        let dy = p.y - lastPosted.y + deltaRemainder.y
+        let ix = dx.rounded()
+        let iy = dy.rounded()
+        deltaRemainder = CGPoint(x: dx - ix, y: dy - iy)
+        event.setIntegerValueField(.mouseEventDeltaX, value: Int64(ix))
+        event.setIntegerValueField(.mouseEventDeltaY, value: Int64(iy))
+        event.post(tap: .cghidEventTap)
+        lastPosted = p
+    }
+
+    private func postButton(_ type: CGEventType, _ button: CGMouseButton, clickState: Int64) throws {
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: lastPosted, mouseButton: button) else {
+            throw DriverError.eventCreationFailed
+        }
+        event.setIntegerValueField(.mouseEventClickState, value: clickState)
+        event.post(tap: .cghidEventTap)
+    }
+
+    /// Sleeps coarsely, then spins for the last ~1.5 ms for sub-millisecond accuracy.
+    private func sleep(until deadline: UInt64) {
+        while true {
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now >= deadline { return }
+            let remaining = deadline - now
+            if remaining > 2_000_000 {
+                usleep(UInt32((remaining - 1_500_000) / 1000))
+            }
+        }
+    }
+}
+#endif
