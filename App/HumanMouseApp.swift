@@ -10,6 +10,8 @@ struct HumanMouseApp: App {
         let app = AppModel()
         _model = StateObject(wrappedValue: app)
         _calibration = StateObject(wrappedValue: CalibrationModel(app: app))
+        // After launch: the menu bar icon, which keeps working when the window is closed.
+        DispatchQueue.main.async { app.installStatusItem() }
     }
 
     var body: some Scene {

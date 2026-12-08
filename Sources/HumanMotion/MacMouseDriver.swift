@@ -117,9 +117,11 @@ public final class MacMouseDriver {
         for sample in samples {
             sleep(until: start + UInt64(max(0, sample.t) * 1e9))
             if let stop = shouldStop, stop() { throw DriverError.cancelled }
+            // Checked on every sample, also while the cursor rests, so a returning user
+            // is noticed during pauses too.
+            try checkForUserInput()
             let p = snap(sample.position)
             if p == lastPosted { continue }
-            try checkForUserInput()
             try postMove(to: p)
         }
     }
@@ -220,6 +222,55 @@ public final class MacMouseDriver {
         }
     }
 }
+/// How long the user has been away from keyboard and mouse.
+public enum UserActivity {
+    private static func secondsSince(_ types: [CGEventType]) -> Double {
+        types.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
+    }
+
+    /// Seconds since the last keyboard, click, scroll or pointer movement.
+    public static func secondsIdle() -> Double {
+        secondsSince([.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                      .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown, .flagsChanged])
+    }
+
+    /// Seconds since input that idle mode never produces itself (keys, clicks, scrolling),
+    /// so it can tell the user is back even while it is moving the pointer.
+    public static func secondsSinceKeyboardOrClick() -> Double {
+        secondsSince([.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel])
+    }
+}
+
+/// Idle mode: moves the pointer now and then the way a person at the desk does
+/// (mostly short repositioning, sometimes a longer move, pauses of a few seconds),
+/// never clicks, and stops as soon as the user touches the mouse or keyboard.
+public enum IdleWander {
+    /// Runs until stopped. Throws DriverError.userTookOver when the user moves the mouse,
+    /// or DriverError.cancelled when `driver.shouldStop` says so.
+    public static func run(driver: MacMouseDriver, session: MotionSession, bounds: CGRect) throws {
+        let area = bounds.insetBy(dx: 60, dy: 60)
+        guard area.width > 10, area.height > 10 else { return }
+        driver.guardEnabled = true
+        driver.syncCursor()
+        while true {
+            try driver.play(session.hover(at: driver.cursor, duration: session.idlePause()))
+            let here = driver.cursor
+            var target: Vec2
+            if session.uniform(0...1) < 0.7 {
+                let angle = session.uniform(0...(2 * Double.pi))
+                let distance = session.uniform(40...280)
+                target = here + Vec2(cos(angle), sin(angle)) * distance
+            } else {
+                target = Vec2(session.uniform(Double(area.minX)...Double(area.maxX)),
+                              session.uniform(Double(area.minY)...Double(area.maxY)))
+            }
+            target.x = min(max(target.x, Double(area.minX)), Double(area.maxX))
+            target.y = min(max(target.y, Double(area.minY)), Double(area.maxY))
+            try driver.play(session.move(from: here, to: target, targetWidth: session.uniform(16...80)))
+        }
+    }
+}
+
 /// Records the real cursor by polling at ~1 kHz on a background thread.
 /// Only changes are stored, so a still mouse produces no samples (like real HID reports).
 public final class MouseRecorder {

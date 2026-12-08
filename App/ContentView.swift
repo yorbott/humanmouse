@@ -30,6 +30,7 @@ struct ContentView: View {
                 .help("Zijbalk tonen/verbergen")
             }
         }
+        .background(WindowAccessor { window in model.attach(window: window) })
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshTrust()
         }

@@ -75,6 +75,23 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
             try driver.play(session.hover(at: driver.cursor, duration: session.thinkingPause()))
         }
 
+    case "idle":
+        let after = try args.double("after") ?? 120
+        print("idle mode: starts after \(Int(after)) s without mouse or keyboard input, never clicks,")
+        print("stops as soon as you use the mouse or keyboard. Ctrl-C to quit.")
+        while true {
+            while UserActivity.secondsIdle() < after { sleep(2) }
+            print("no input for \(Int(after)) s: moving")
+            driver.shouldStop = { UserActivity.secondsSinceKeyboardOrClick() < 1 }
+            do {
+                try IdleWander.run(driver: driver, session: session, bounds: MacMouseDriver.mainDisplayBounds())
+            } catch DriverError.userTookOver {
+                print("welcome back: stopped, waiting for inactivity again")
+            } catch DriverError.cancelled {
+                print("welcome back: stopped, waiting for inactivity again")
+            }
+        }
+
     default:
         throw CLIError("unknown command '\(command)'")
     }

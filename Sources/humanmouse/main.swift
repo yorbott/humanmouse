@@ -12,6 +12,8 @@ USAGE
                                       move to (X, Y) and click
   humanmouse drag X1 Y1 X2 Y2         move to (X1, Y1), press, drag to (X2, Y2), release
   humanmouse demo [--count N]         move between random points on the main display (no clicks)
+  humanmouse idle [--after SECONDS]   move now and then after SECONDS without input (default 120);
+                                      never clicks, stops when you use the mouse or keyboard
   humanmouse record [--seconds S] [--csv out.csv] [--svg out.svg]
                                       record your own mouse movement for comparison
   humanmouse check                    check (and request) the Accessibility permission
@@ -61,7 +63,7 @@ do {
         try runPlot(commandArgs)
     case "learn":
         try runLearn(commandArgs)
-    case "move", "click", "drag", "demo", "record", "check":
+    case "move", "click", "drag", "demo", "idle", "record", "check":
         #if os(macOS)
         try runMacCommand(command, commandArgs, session: session)
         #else

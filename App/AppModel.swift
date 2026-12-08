@@ -64,7 +64,31 @@ final class AppModel: ObservableObject {
     @Published private(set) var reportSource = ""
     @Published var freeSeconds: Double = 60
 
+    // Idle mode
+    @Published var idleEnabled = UserDefaults.standard.bool(forKey: "idleEnabled") {
+        didSet {
+            UserDefaults.standard.set(idleEnabled, forKey: "idleEnabled")
+            updateIdleWatcher()
+        }
+    }
+    @Published var idleMinutes: Double = {
+        let saved = UserDefaults.standard.double(forKey: "idleMinutes")
+        return saved > 0 ? saved : 2
+    }() {
+        didSet { UserDefaults.standard.set(idleMinutes, forKey: "idleMinutes") }
+    }
+    @Published private(set) var idleActive = false
+    /// Set by the calibration model, so idle mode never interferes with calibrating.
+    var isCalibrating: () -> Bool = { false }
+
     private let stopFlag = StopFlag()
+    private var idleTimer: Timer?
+    private var statusBar: StatusBarController?
+    private var mainWindow: NSWindow?
+
+    init() {
+        updateIdleWatcher()
+    }
     private var freeRecorder: MouseRecorder?
     private var freeStarted = Date()
 
@@ -165,24 +189,31 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func perform(_ title: String, _ work: @escaping (MacMouseDriver, MotionSession, @escaping (String) -> Void) throws -> Void) {
-        refreshTrust(prompt: true)
+    private func perform(_ title: String, idle: Bool = false, _ work: @escaping (MacMouseDriver, MotionSession, @escaping (String) -> Void) throws -> Void) {
+        // Idle mode starts by itself, so it never pops up a permission dialog.
+        refreshTrust(prompt: !idle)
         guard trusted else {
             status = "Geen toestemming: zet HumanMouse aan onder Toegankelijkheid."
             return
         }
         guard !isRunning else { return }
         isRunning = true
+        idleActive = idle
         status = "\(title)…"
         stopFlag.value = false
 
         let profile = effectiveProfile
-        let guardOn = guardEnabled
+        let guardOn = guardEnabled || idle
         let flag = stopFlag
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             let driver = MacMouseDriver()
             driver.guardEnabled = guardOn
-            driver.shouldStop = { flag.value }
+            if idle {
+                // Typing, clicking or scrolling also means the user is back.
+                driver.shouldStop = { flag.value || UserActivity.secondsSinceKeyboardOrClick() < 1 }
+            } else {
+                driver.shouldStop = { flag.value }
+            }
             let session = MotionSession(profile: profile)
             let progress: (String) -> Void = { text in
                 DispatchQueue.main.async { self?.status = text }
@@ -191,17 +222,65 @@ final class AppModel: ObservableObject {
             do {
                 try work(driver, session, progress)
             } catch DriverError.cancelled {
-                message = "Gestopt"
+                message = idle ? "Welkom terug: automatisch bewegen gestopt" : "Gestopt"
             } catch DriverError.userTookOver {
-                message = "Gestopt: je bewoog zelf de muis"
+                message = idle ? "Welkom terug: automatisch bewegen gestopt" : "Gestopt: je bewoog zelf de muis"
             } catch {
                 message = "Fout: \(error)"
             }
             driver.releaseHeldButton()
             DispatchQueue.main.async {
                 self?.isRunning = false
+                self?.idleActive = false
                 self?.status = message
             }
+        }
+    }
+
+    // MARK: Idle mode
+
+    private func updateIdleWatcher() {
+        idleTimer?.invalidate()
+        idleTimer = nil
+        guard idleEnabled else {
+            if idleActive { stop() }
+            return
+        }
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.checkIdle() }
+        RunLoop.main.add(timer, forMode: .common)
+        idleTimer = timer
+    }
+
+    private func checkIdle() {
+        guard idleEnabled, !isRunning, !isRecording, !isCalibrating() else { return }
+        guard UserActivity.secondsIdle() >= idleMinutes * 60 else { return }
+        refreshTrust()
+        guard trusted else { return }
+        let minutes = Int(idleMinutes)
+        perform("Automatisch bewegen", idle: true) { driver, session, progress in
+            progress("Automatisch bewegen (\(minutes) min geen activiteit). Beweeg de muis of typ om te stoppen.")
+            try IdleWander.run(driver: driver, session: session, bounds: MacMouseDriver.mainDisplayBounds())
+        }
+    }
+
+    // MARK: Menu bar and window
+
+    func installStatusItem() {
+        if statusBar == nil { statusBar = StatusBarController(model: self) }
+    }
+
+    func attach(window: NSWindow) {
+        guard mainWindow !== window else { return }
+        window.isReleasedWhenClosed = false
+        mainWindow = window
+    }
+
+    func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = mainWindow {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            NSApp.sendAction(#selector(NSResponder.newWindowForTab(_:)), to: nil, from: nil)
         }
     }
 

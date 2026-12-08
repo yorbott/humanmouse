@@ -61,6 +61,28 @@ struct MoveView: View {
                 .padding(8)
             }
 
+            GroupBox(label: Label("Automatisch bij inactiviteit", systemImage: "moon.zzz")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Toggle("Beweeg automatisch als ik niet actief ben", isOn: $model.idleEnabled)
+                        Spacer()
+                        if model.idleActive {
+                            Label("Nu actief", systemImage: "circle.fill")
+                                .foregroundColor(.green)
+                                .font(.caption)
+                        }
+                    }
+                    Stepper("Na \(Int(model.idleMinutes)) min zonder muis of toetsenbord",
+                            value: $model.idleMinutes, in: 1...60, step: 1)
+                        .disabled(!model.idleEnabled)
+                    Text("Beweegt af en toe zoals iemand die achter de computer zit, met het gekozen profiel. Klikt nooit. Stopt zodra je de muis of het toetsenbord aanraakt. Blijft werken als het venster dicht is; je bedient het dan via het icoon in de menubalk.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8)
+            }
+
             GroupBox(label: Label("Uitvoeren", systemImage: "play.circle")) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {

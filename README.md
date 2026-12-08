@@ -1,5 +1,7 @@
 # humanmouse
 
+<img src="docs/icon.png" width="128" alt="HumanMouse-icoon">
+
 Een native macOS-programma (Swift) dat muisbewegingen genereert die eruitzien als die van een echt mens. Werkt op **Intel-Macs en Apple Silicon** (universal binary).
 
 ## Waarom Swift?
@@ -106,6 +108,18 @@ De app heeft drie onderdelen:
 - **Analyse:** vergelijkt jouw bewegingen met nagebootste. Opslaan als *Mijn profiel* maakt het profiel beschikbaar in de app en in de CLI (`--profile mine`).
 
 Elke keer dat je de app opnieuw bouwt, moet je de Toegankelijkheid-toestemming opnieuw aanzetten. De app is namelijk niet officieel ondertekend, dus macOS ziet een nieuwe build als een ander programma.
+
+### Menubalk en automatisch bewegen
+
+Rechtsboven in de menubalk, naast het Bedieningspaneel, staat een HumanMouse-icoon. Daar kun je een demo starten of stoppen, automatisch bewegen aan- of uitzetten, de wachttijd instellen, een profiel kiezen en het venster weer openen. Dat werkt ook als het venster dicht is.
+
+Apps van anderen kunnen niets toevoegen aan het Bedieningspaneel zelf. Dat kan pas vanaf macOS 26, via een widget-extensie die je met de volledige Xcode bouwt en ondertekent. Daarom zit de snelle toegang in de menubalk.
+
+**Automatisch bij inactiviteit** (in de app onder *Bewegen*, of in de menubalk) begint na een instelbare tijd zonder muis- of toetsenbordgebruik (standaard 2 minuten) af en toe te bewegen, met het gekozen profiel. Het klikt nooit, en stopt zodra je de muis beweegt, typt, klikt of scrolt. Zonder app kan het ook in de terminal:
+
+```bash
+humanmouse idle --after 120
+```
 
 ## Je eigen bewegingen leren en nabootsen
 

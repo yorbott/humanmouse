@@ -11,7 +11,7 @@ struct CLIError: Error, CustomStringConvertible {
 /// Minimal argument parser: positionals, `--key value` options and `--flag` switches.
 struct Arguments {
     static let valued: Set<String> = [
-        "width", "seed", "profile", "profile-file", "out", "speed", "rate", "count", "svg", "csv", "runs", "seconds", "hand",
+        "width", "seed", "profile", "profile-file", "out", "speed", "rate", "count", "svg", "csv", "runs", "seconds", "hand", "after",
     ]
 
     var positional: [String] = []

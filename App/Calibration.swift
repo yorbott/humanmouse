@@ -31,6 +31,7 @@ final class CalibrationModel: ObservableObject {
 
     init(app: AppModel) {
         self.app = app
+        app.isCalibrating = { [weak self] in self?.isRunning ?? false }
     }
 
     var isRunning: Bool {

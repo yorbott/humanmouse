@@ -102,6 +102,11 @@ public final class MotionSession {
         min(4, rng.logNormal(median: median, sigma: 0.5))
     }
 
+    /// A pause while idling at the desk: usually a few seconds, sometimes much longer.
+    public func idlePause() -> Double {
+        min(30, max(0.8, rng.logNormal(median: 4, sigma: 0.8)))
+    }
+
     public func uniform(_ range: ClosedRange<Double>) -> Double {
         rng.uniform(range)
     }
