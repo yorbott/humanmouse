@@ -1,7 +1,10 @@
 PREFIX ?= /usr/local
+ARCH ?= $(shell uname -m)
+APP := dist/HumanMouse.app
+APP_SOURCES := Sources/HumanMotion/*.swift App/*.swift
 UNIVERSAL := .build/apple/Products/Release/humanmouse
 
-.PHONY: build build-swiftc universal test install clean demo-svg
+.PHONY: build build-swiftc universal app app-universal test install clean demo-svg
 
 # Native build for the machine you are on (Intel or Apple Silicon).
 build:
@@ -21,6 +24,25 @@ universal:
 	@lipo -info $(UNIVERSAL)
 	@mkdir -p dist && cp $(UNIVERSAL) dist/humanmouse
 	@echo "binary: dist/humanmouse"
+
+# The SwiftUI app (macOS 12+), built with plain swiftc so it works without SwiftPM.
+app:
+	mkdir -p $(APP)/Contents/MacOS
+	swiftc -O -parse-as-library -module-name HumanMouse -target $(ARCH)-apple-macos12.0 \
+		$(APP_SOURCES) -o $(APP)/Contents/MacOS/HumanMouse
+	cp App/Info.plist $(APP)/Contents/Info.plist
+	codesign --force --sign - $(APP)
+	@echo "app: $(APP)  (open with: open $(APP))"
+
+# The app as one binary for Intel and Apple Silicon.
+app-universal:
+	mkdir -p $(APP)/Contents/MacOS .build/app
+	swiftc -O -parse-as-library -module-name HumanMouse -target x86_64-apple-macos12.0 $(APP_SOURCES) -o .build/app/HumanMouse-x86_64
+	swiftc -O -parse-as-library -module-name HumanMouse -target arm64-apple-macos12.0 $(APP_SOURCES) -o .build/app/HumanMouse-arm64
+	lipo -create .build/app/HumanMouse-x86_64 .build/app/HumanMouse-arm64 -output $(APP)/Contents/MacOS/HumanMouse
+	cp App/Info.plist $(APP)/Contents/Info.plist
+	codesign --force --sign - $(APP)
+	@lipo -info $(APP)/Contents/MacOS/HumanMouse
 
 test:
 	swift test

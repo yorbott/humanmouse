@@ -26,11 +26,17 @@ jobs:
         run: |
           ./dist/humanmouse simulate 120 620 1100 180 --runs 8 --seed 42 --svg example.svg --csv example.csv
           ./dist/humanmouse stats example.csv
+      - name: Build the app (universal, macOS 12+)
+        run: |
+          make app-universal
+          plutil -lint dist/HumanMouse.app/Contents/Info.plist
+          cd dist && ditto -c -k --keepParent HumanMouse.app HumanMouse.zip
       - uses: actions/upload-artifact@v4
         with:
           name: humanmouse-universal
           path: |
             dist/humanmouse
+            dist/HumanMouse.zip
             example.svg
 
   linux:

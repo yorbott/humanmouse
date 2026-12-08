@@ -1,0 +1,103 @@
+import SwiftUI
+
+struct MoveView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Page {
+            PageHeader(title: "Bewegen", subtitle: "Laat de cursor bewegen zoals een mens dat doet.")
+
+            if !model.trusted {
+                PermissionBanner()
+            }
+
+            GroupBox(label: Label("Profiel", systemImage: "person.crop.circle")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Profiel", selection: $model.choice) {
+                        ForEach(ProfileChoice.allCases) { choice in
+                            Text(choice.title).tag(choice)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    if model.choice == .mine && model.personal == nil {
+                        Text("Je hebt nog geen eigen profiel. Maak er een via Kalibreren of Analyse.")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
+
+                    SliderRow(title: "Tempo", value: $model.speed, range: 0.5...2, format: "%.2f×")
+                    SliderRow(title: "Doelgrootte", value: $model.targetWidth, range: 8...160, format: "%.0f pt")
+                    HStack {
+                        Toggle("Eigen meetfrequentie", isOn: $model.useCustomRate)
+                        Spacer()
+                        Toggle("Linkshandig", isOn: $model.leftHanded)
+                            .disabled(model.choice == .mine)
+                            .help(model.choice == .mine ? "Komt uit je eigen profiel" : "Spiegelt de natuurlijke boog van de beweging")
+                    }
+                    if model.useCustomRate {
+                        SliderRow(title: "Frequentie", value: $model.rate, range: 60...1000, format: "%.0f Hz")
+                    }
+                }
+                .padding(8)
+            }
+
+            GroupBox(label: Label("Voorbeeld", systemImage: "eye")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    TrajectoryPlot(
+                        series: model.preview.map { PlotSeries(samples: $0, color: .accentColor) },
+                        targetCenter: AppModel.previewTarget,
+                        targetWidth: model.targetWidth)
+                        .frame(height: 220)
+                    HStack {
+                        Text("Vijf keer dezelfde beweging. Elke stip is één muismeting: ver uit elkaar is snel, dicht op elkaar is langzaam.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button("Nieuw voorbeeld") { model.regeneratePreview() }
+                    }
+                }
+                .padding(8)
+            }
+
+            GroupBox(label: Label("Uitvoeren", systemImage: "play.circle")) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Stepper("Demo met \(model.demoCount) bewegingen", value: $model.demoCount, in: 1...50)
+                        Spacer()
+                        Button("Start demo") { model.runDemo() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    Divider()
+                    HStack(spacing: 8) {
+                        Text("Naar punt")
+                        TextField("X", value: $model.moveX, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 70)
+                        TextField("Y", value: $model.moveY, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 70)
+                        Button("Aanwijzen…") { model.capturePosition() }
+                            .help("Na 3 seconden wordt de positie van de cursor overgenomen")
+                        Spacer()
+                        Button("Beweeg") { model.moveToPoint(click: false) }
+                        Button("Beweeg en klik") { model.moveToPoint(click: true) }
+                    }
+                    Toggle("Stop zodra ik zelf de muis beweeg", isOn: $model.guardEnabled)
+                }
+                .disabled(model.isRunning)
+                .padding(8)
+            }
+        }
+        .onAppear {
+            if model.preview.isEmpty { model.regeneratePreview() }
+        }
+        .onChange(of: model.choice) { _ in model.regeneratePreview() }
+        .onChange(of: model.speed) { _ in model.regeneratePreview() }
+        .onChange(of: model.targetWidth) { _ in model.regeneratePreview() }
+        .onChange(of: model.rate) { _ in model.regeneratePreview() }
+        .onChange(of: model.useCustomRate) { _ in model.regeneratePreview() }
+        .onChange(of: model.leftHanded) { _ in model.regeneratePreview() }
+    }
+}

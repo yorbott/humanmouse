@@ -251,6 +251,24 @@ public enum FitError: Error, CustomStringConvertible {
     }
 }
 
+/// Caveats about the data a profile was fitted on.
+public enum FitNote: Sendable, CustomStringConvertible {
+    case littleVariety
+    case weakFitts(r2: Double)
+    case freeRecording
+
+    public var description: String {
+        switch self {
+        case .littleVariety:
+            return "Little variety in distance/target size: the speed (Fitts) estimate is uncertain."
+        case let .weakFitts(r2):
+            return "Movement times barely follow distance/size (R² \(String(format: "%.2f", r2))); were you distracted or moving at a constant pace?"
+        case .freeRecording:
+            return "Free recording: targets and sizes were inferred, so accuracy and click timing were not measured."
+        }
+    }
+}
+
 public struct FitReport: Sendable {
     public var profile: HumanProfile
     /// Statistics of your own movements.
@@ -261,7 +279,7 @@ public struct FitReport: Sendable {
     public var simulatedFeatures: [TrialFeatures]
     /// Generated counterparts of the first trials, for side-by-side drawing.
     public var examplePairs: [(real: Trial, simulated: Trial)]
-    public var notes: [String]
+    public var notes: [FitNote]
 }
 
 /// Estimates a HumanProfile from real movements by the method of simulated moments:
@@ -278,7 +296,7 @@ public enum ProfileFitter {
         }
         let m = MotionMetrics(real)
         let usable = trials.filter { TrialAnalyzer.features(of: $0) != nil }
-        var notes: [String] = []
+        var notes: [FitNote] = []
 
         var p = base
         p.speedFactor = 1
@@ -349,13 +367,13 @@ public enum ProfileFitter {
         if simFeatures.count >= 3 { sim = MotionMetrics(simFeatures) }
 
         if m.idRange < 1.5 {
-            notes.append("Little variety in distance/target size: the speed (Fitts) estimate is uncertain.")
+            notes.append(.littleVariety)
         }
         if m.fittsR2 < 0.3 {
-            notes.append("Movement times barely follow distance/size (R² \(String(format: "%.2f", m.fittsR2))); were you distracted or moving at a constant pace?")
+            notes.append(.weakFitts(r2: m.fittsR2))
         }
         if !trials.contains(where: { $0.isLabeled }) {
-            notes.append("Free recording: targets and sizes were inferred, so accuracy and click timing were not measured.")
+            notes.append(.freeRecording)
         }
 
         // Example pairs for drawing.

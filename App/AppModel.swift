@@ -1,0 +1,300 @@
+import AppKit
+import CoreGraphics
+import SwiftUI
+
+enum SidebarSection: Hashable {
+    case move, calibrate, analyse
+}
+
+enum ProfileChoice: String, CaseIterable, Identifiable {
+    case standard, relaxed, precise, fast, mine
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .standard: return "Standaard"
+        case .relaxed: return "Ontspannen"
+        case .precise: return "Precies"
+        case .fast: return "Snel"
+        case .mine: return "Mijn profiel"
+        }
+    }
+}
+
+/// Thread-safe stop flag shared with the playback thread.
+final class StopFlag {
+    private let lock = NSLock()
+    private var flag = false
+
+    var value: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return flag }
+        set { lock.lock(); flag = newValue; lock.unlock() }
+    }
+}
+
+final class AppModel: ObservableObject {
+    // Navigation
+    @Published var section: SidebarSection? = .move
+
+    // Profile settings
+    @Published var choice: ProfileChoice = .standard
+    @Published var speed: Double = 1.0
+    @Published var targetWidth: Double = 24
+    @Published var useCustomRate = false
+    @Published var rate: Double = 125
+    @Published var leftHanded = false
+
+    // Actions
+    @Published var guardEnabled = true
+    @Published var demoCount = 8
+    @Published var moveX: Double = 800
+    @Published var moveY: Double = 450
+
+    // State
+    @Published private(set) var personal: HumanProfile? = ProfileStore.loadPersonal()
+    @Published private(set) var isRunning = false
+    @Published private(set) var isRecording = false
+    @Published private(set) var isAnalysing = false
+    @Published var status = "Klaar"
+    @Published private(set) var trusted = MacMouseDriver.isTrusted(prompt: false)
+    @Published private(set) var preview: [[TrajectorySample]] = []
+    @Published private(set) var report: FitReport?
+    @Published private(set) var reportSource = ""
+    @Published var freeSeconds: Double = 60
+
+    private let stopFlag = StopFlag()
+    private var freeRecorder: MouseRecorder?
+    private var freeStarted = Date()
+
+    static let previewOrigin = Vec2(0, 0)
+    static let previewTarget = Vec2(900, 320)
+
+    var effectiveProfile: HumanProfile {
+        var p: HumanProfile
+        switch choice {
+        case .standard: p = .standard
+        case .relaxed: p = .relaxed
+        case .precise: p = .precise
+        case .fast: p = .fast
+        case .mine: p = personal ?? .standard
+        }
+        p.speedFactor *= speed
+        if useCustomRate { p.pollingRate = rate }
+        if choice != .mine { p.handedness = leftHanded ? -1 : 1 }
+        return p
+    }
+
+    // MARK: Permission
+
+    func refreshTrust(prompt: Bool = false) {
+        trusted = MacMouseDriver.isTrusted(prompt: prompt)
+    }
+
+    func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: Preview
+
+    func regeneratePreview() {
+        let session = MotionSession(profile: effectiveProfile)
+        let origin = AppModel.previewOrigin
+        let target = AppModel.previewTarget
+        preview = (0..<5).map { _ in
+            [TrajectorySample(t: 0, position: origin)] + session.move(from: origin, to: target, targetWidth: targetWidth)
+        }
+    }
+
+    // MARK: Playback
+
+    func runDemo() {
+        let count = demoCount
+        let width = targetWidth
+        perform("Demo") { driver, session, progress in
+            let bounds = MacMouseDriver.mainDisplayBounds().insetBy(dx: 80, dy: 80)
+            for i in 0..<count {
+                progress("Demo \(i + 1) van \(count)…")
+                let target = Vec2(
+                    session.uniform(Double(bounds.minX)...Double(bounds.maxX)),
+                    session.uniform(Double(bounds.minY)...Double(bounds.maxY)))
+                let w = session.uniform(max(8, width * 0.6)...max(10, width * 2))
+                driver.syncCursor()
+                try driver.play(session.move(from: driver.cursor, to: target, targetWidth: w))
+                try driver.play(session.hover(at: driver.cursor, duration: session.thinkingPause()))
+            }
+        }
+    }
+
+    func moveToPoint(click: Bool) {
+        let target = Vec2(moveX, moveY)
+        let width = targetWidth
+        perform(click ? "Bewegen en klikken" : "Bewegen") { driver, session, _ in
+            let start = driver.syncCursor()
+            try driver.play(session.move(from: start, to: target, targetWidth: width))
+            if click {
+                try driver.play(session.hover(at: driver.cursor, duration: session.preClickDwell()))
+                try driver.press(.left)
+                try driver.play(session.hover(at: driver.cursor, duration: session.clickHold()))
+                try driver.release(.left)
+            }
+        }
+    }
+
+    func stop() {
+        stopFlag.value = true
+    }
+
+    /// Lets the user point at a spot: after 3 seconds the cursor position is taken.
+    func capturePosition() {
+        for remaining in stride(from: 3, through: 1, by: -1) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(3 - remaining)) { [weak self] in
+                self?.status = "Wijs het punt aan met de cursor… \(remaining)"
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self = self else { return }
+            let p = MacMouseDriver.currentLocation()
+            self.moveX = Double(p.x).rounded()
+            self.moveY = Double(p.y).rounded()
+            self.status = String(format: "Punt vastgelegd: (%.0f, %.0f)", self.moveX, self.moveY)
+        }
+    }
+
+    private func perform(_ title: String, _ work: @escaping (MacMouseDriver, MotionSession, @escaping (String) -> Void) throws -> Void) {
+        refreshTrust(prompt: true)
+        guard trusted else {
+            status = "Geen toestemming: zet HumanMouse aan onder Toegankelijkheid."
+            return
+        }
+        guard !isRunning else { return }
+        isRunning = true
+        status = "\(title)…"
+        stopFlag.value = false
+
+        let profile = effectiveProfile
+        let guardOn = guardEnabled
+        let flag = stopFlag
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            let driver = MacMouseDriver()
+            driver.guardEnabled = guardOn
+            driver.shouldStop = { flag.value }
+            let session = MotionSession(profile: profile)
+            let progress: (String) -> Void = { text in
+                DispatchQueue.main.async { self?.status = text }
+            }
+            var message = "\(title): klaar"
+            do {
+                try work(driver, session, progress)
+            } catch DriverError.cancelled {
+                message = "Gestopt"
+            } catch DriverError.userTookOver {
+                message = "Gestopt: je bewoog zelf de muis"
+            } catch {
+                message = "Fout: \(error)"
+            }
+            driver.releaseHeldButton()
+            DispatchQueue.main.async {
+                self?.isRunning = false
+                self?.status = message
+            }
+        }
+    }
+
+    // MARK: Learning
+
+    func startFreeRecording() {
+        guard !isRecording else { return }
+        let recorder = MouseRecorder()
+        recorder.begin()
+        freeRecorder = recorder
+        freeStarted = Date()
+        isRecording = true
+        tick()
+    }
+
+    private func tick() {
+        guard isRecording else { return }
+        let remaining = Int((freeSeconds - Date().timeIntervalSince(freeStarted)).rounded(.up))
+        if remaining <= 0 {
+            finishFreeRecording()
+            return
+        }
+        status = "Vrije opname: nog \(remaining) s. Gebruik je Mac zoals je altijd doet."
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.tick() }
+    }
+
+    func finishFreeRecording() {
+        guard let recorder = freeRecorder else { return }
+        recorder.stop()
+        freeRecorder = nil
+        isRecording = false
+        let seconds = Int(Date().timeIntervalSince(freeStarted))
+        let samples = recorder.samples
+        analyse(source: "Vrije opname (\(seconds) s)") {
+            MovementSegmenter.trials(from: samples)
+        }
+    }
+
+    func importCSV(_ url: URL) {
+        analyse(source: "Bestand \(url.lastPathComponent)") {
+            let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            return MovementSegmenter.trials(from: TrajectoryCSV.decode(text))
+        }
+    }
+
+    private func analyse(source: String, trials makeTrials: @escaping () -> [Trial]) {
+        isAnalysing = true
+        status = "Analyseren…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let trials = makeTrials()
+            let result = Result { try ProfileFitter.fit(trials) }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isAnalysing = false
+                switch result {
+                case .success(let report):
+                    self.setReport(report, source: source)
+                case .failure(let error):
+                    if case let FitError.notEnoughData(usable, needed) = error {
+                        self.status = "Te weinig bruikbare bewegingen (\(usable), minimaal \(needed)). Neem langer op en beweeg tussen verschillende punten."
+                    } else {
+                        self.status = "Analyse mislukt: \(error)"
+                    }
+                }
+            }
+        }
+    }
+
+    func setReport(_ report: FitReport, source: String) {
+        self.report = report
+        reportSource = source
+        status = "Analyse klaar: \(report.measured.trials) bewegingen"
+        section = .analyse
+    }
+
+    func savePersonal() {
+        guard let report = report else { return }
+        do {
+            try ProfileStore.savePersonal(report.profile)
+            personal = report.profile
+            choice = .mine
+            status = "Opgeslagen als Mijn profiel"
+            regeneratePreview()
+        } catch {
+            status = "Opslaan mislukt: \(error.localizedDescription)"
+        }
+    }
+
+    func exportProfile(to url: URL) {
+        guard let report = report else { return }
+        do {
+            try ProfileStore.save(report.profile, to: url)
+            status = "Profiel geëxporteerd naar \(url.lastPathComponent)"
+        } catch {
+            status = "Exporteren mislukt: \(error.localizedDescription)"
+        }
+    }
+}
