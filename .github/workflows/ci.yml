@@ -8,7 +8,7 @@ on:
 jobs:
   macos:
     name: macOS (universal Intel + Apple Silicon)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
