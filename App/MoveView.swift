@@ -10,6 +10,7 @@ struct MoveView: View {
             }
             hero
             profileSection
+            randomnessSection
             idleSection
             behaviourSection
             pointSection
@@ -109,10 +110,6 @@ struct MoveView: View {
             SliderRow(title: "Doelgrootte", value: $model.targetWidth, range: 8...160, format: "%.0f pt")
             }
             RowDivider()
-            ToggleRow("Natuurlijke variatie",
-                      subtitle: "Tempo en nauwkeurigheid dwalen langzaam rond de ingestelde waarden, zoals aandacht en vermoeidheid wisselen.",
-                      isOn: $model.slowVariation)
-            RowDivider()
             ToggleRow("Linkshandig",
                       subtitle: model.choice == .mine ? "Komt uit je eigen profiel." : "Spiegelt de natuurlijke boog van de beweging.",
                       isOn: $model.leftHanded)
@@ -125,6 +122,54 @@ struct MoveView: View {
                 SliderRow(title: "Frequentie", value: $model.rate, range: 60...1000, format: "%.0f Hz")
             }
         }
+    }
+
+    // MARK: Randomness
+
+    private var randomnessSection: some View {
+        SettingsSection("Willekeur",
+                        footer: "Het voorbeeld hierboven toont vijf momenten met deze instellingen. De doelgroottes gelden voor de demo en voor automatisch bewegen.",
+                        trailing: AnyView(
+                            Button("Standaard") { withAnimation { model.resetRandomness() } }
+                                .disabled(model.randomnessIsDefault)
+                                .help("Zet alle schuifregelaars voor willekeur terug"))) {
+            ToggleRow("Langzaam schommelen",
+                      subtitle: "Tempo en nauwkeurigheid dwalen rond de ingestelde waarden, zoals aandacht en vermoeidheid wisselen.",
+                      isOn: $model.slowVariation.animation(.easeInOut(duration: 0.2)))
+            Group {
+                RowDivider()
+                SliderRow(title: "Tempo", value: $model.tempoDrift, range: 0...0.6,
+                          display: MoveView.plusMinus,
+                          help: "Hoe ver het tempo van de ingestelde waarde afdwaalt (typisch, soms tot drie keer zo ver)")
+                RowDivider()
+                SliderRow(title: "Doelgrootte", value: $model.sizeDrift, range: 0...1,
+                          display: MoveView.plusMinus,
+                          help: "Hoe ver de nauwkeurigheid afdwaalt: een groter doel betekent slordiger mikken")
+                RowDivider()
+                SliderRow(title: "Verandert over", value: $model.driftSeconds, range: 5...300,
+                          display: { "\(Int($0.rounded())) s" },
+                          help: "Hoe lang het duurt voor het tempo merkbaar anders is; de doelgrootte neemt twee keer zo lang")
+                RowDivider()
+                SliderRow(title: "Grilligheid", value: $model.driftRestless, range: 0...1.5,
+                          display: { $0 < 0.01 ? "gelijkmatig" : String(format: "%.1f–%.1f×", exp(-$0), exp($0)) },
+                          help: "Hoe sterk het tempo van die verandering zelf wisselt: rustige stukken en onrustige momenten")
+            }
+            .disabled(!model.slowVariation)
+            .opacity(model.slowVariation ? 1 : 0.5)
+            RowDivider()
+            SliderRow(title: "Tempo per beweging", value: $model.moveTempoSpread, range: 0...0.5,
+                      display: { $0 < 0.005 ? "uit" : MoveView.plusMinus($0) },
+                      help: "Extra verschil in tempo van de ene beweging op de andere, bovenop het schommelen")
+            RowDivider()
+            SliderRow(title: "Spreiding doelgrootte", value: $model.widthSpread, range: 1...12,
+                      display: { _ in "\(Int(model.wanderWidths.lowerBound))–\(Int(model.wanderWidths.upperBound)) pt" },
+                      help: "Van het kleinste tot het grootste doel bij de demo en automatisch bewegen, rond de ingestelde doelgrootte")
+        }
+    }
+
+    /// A log-scale spread as a percentage, e.g. 0.12 → ±13%.
+    static func plusMinus(_ sd: Double) -> String {
+        sd < 0.005 ? "uit" : "±\(Int(((exp(sd) - 1) * 100).rounded()))%"
     }
 
     private var profileDescription: String {

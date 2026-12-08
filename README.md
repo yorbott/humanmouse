@@ -153,6 +153,8 @@ Apps van anderen kunnen niets toevoegen aan het Bedieningspaneel zelf. Dat kan p
 humanmouse idle --after 120
 ```
 
+**Willekeur** (onder *Bewegen*) regelt hoeveel alles varieert: hoe ver tempo en doelgrootte langzaam schommelen, hoe snel en hoe grillig dat gaat, een extra tempoverschil per losse beweging, en van hoe klein tot hoe groot de doelen zijn bij de demo en automatisch bewegen. *Standaard* zet alles terug.
+
 **Gedrag** (voor demo en automatisch bewegen, elk los aan te zetten in de app of met een optie in de terminal):
 
 | App | Terminal | Wat het doet |

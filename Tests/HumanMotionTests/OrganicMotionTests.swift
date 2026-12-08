@@ -216,6 +216,16 @@ final class OrganicMotionTests: XCTestCase {
         XCTAssertTrue(v.tempo > 0.6 && v.tempo < 1.5)
     }
 
+    func testTempoSpreadPerMovement() {
+        func durations(_ sd: Double) -> [Double] {
+            let session = MotionSession(profile: .standard, seed: 50)
+            session.moveTempoSD = sd
+            return (0..<40).map { _ in session.move(from: Vec2(100, 100), to: Vec2(800, 400), targetWidth: 30).last!.t }
+        }
+        let steady = durations(0), spread = durations(0.35)
+        XCTAssertGreaterThan(Stats.sd(spread.map { log($0) }), Stats.sd(steady.map { log($0) }) * 1.4)
+    }
+
     func testRecentlyUsedRecordingsAreAvoided() {
         // Several recordings fit the same move equally well: they should take turns.
         var library = MotionLibrary(trials: trials(count: 60, seed: 40))

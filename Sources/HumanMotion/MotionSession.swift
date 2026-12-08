@@ -22,6 +22,9 @@ public final class MotionSession {
     public var variation: SlowVariation? {
         didSet { variationTime = clock }
     }
+    /// Extra tempo spread from one movement to the next (log-scale SD; 0.2 ≈ ±20%), on top
+    /// of the slow drift. 0 = off.
+    public var moveTempoSD = 0.0
     /// Seconds of generated motion (movements and hovers) so far.
     public private(set) var clock = 0.0
     private var variationTime = 0.0
@@ -86,6 +89,9 @@ public final class MotionSession {
             variation = v
             profile.speedFactor = baseSpeed * v.tempo
             width = clamp(targetWidth * v.size, 4, 400)
+        }
+        if moveTempoSD > 0 {
+            profile.speedFactor *= exp(clamp(rng.gaussian(mean: 0, sd: moveTempoSD), -2.5 * moveTempoSD, 2.5 * moveTempoSD))
         }
         defer { profile.speedFactor = baseSpeed }
         let samples = generateMove(from: cursor, to: target, targetWidth: width)

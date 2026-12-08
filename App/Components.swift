@@ -132,17 +132,21 @@ struct SliderRow: View {
     var title: String
     @Binding var value: Double
     var range: ClosedRange<Double>
-    var format: String
+    var format: String = "%.2f"
+    /// Custom text for the value, instead of `format`.
+    var display: ((Double) -> String)? = nil
+    var help: String? = nil
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(title).frame(width: 120, alignment: .leading)
+            Text(title).frame(width: 150, alignment: .leading)
             Slider(value: $value, in: range)
-            Text(String(format: format, value))
+            Text(display?(value) ?? String(format: format, value))
                 .monospacedDigit()
                 .foregroundColor(.secondary)
-                .frame(width: 64, alignment: .trailing)
+                .frame(width: 84, alignment: .trailing)
         }
+        .help(help ?? "")
         .padding(Design.rowPadding)
     }
 }

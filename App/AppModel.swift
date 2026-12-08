@@ -84,7 +84,60 @@ final class AppModel: ObservableObject {
 
     /// Tempo and target size drift slowly around the slider values while moving.
     @Published var slowVariation = UserDefaults.standard.object(forKey: "slowVariation") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(slowVariation, forKey: "slowVariation") }
+        didSet { UserDefaults.standard.set(slowVariation, forKey: "slowVariation"); regeneratePreview() }
+    }
+
+    // Randomness (Bewegen › Willekeur), each remembered.
+    static let randomnessDefaults: [String: Double] = [
+        "tempoDrift": 0.12, "sizeDrift": 0.35, "driftSeconds": 45, "driftRestless": 0.7,
+        "widthSpread": 3.3, "moveTempoSpread": 0,
+    ]
+    private static func stored(_ key: String) -> Double {
+        UserDefaults.standard.object(forKey: key) as? Double ?? randomnessDefaults[key]!
+    }
+    private func store(_ value: Double, _ key: String) {
+        UserDefaults.standard.set(value, forKey: key)
+        regeneratePreview()
+    }
+    /// How far the tempo drifts from the setting (log-scale SD).
+    @Published var tempoDrift = AppModel.stored("tempoDrift") { didSet { store(tempoDrift, "tempoDrift") } }
+    /// How far the target size drifts (log-scale SD).
+    @Published var sizeDrift = AppModel.stored("sizeDrift") { didSet { store(sizeDrift, "sizeDrift") } }
+    /// Seconds over which the tempo changes noticeably (target size takes twice as long).
+    @Published var driftSeconds = AppModel.stored("driftSeconds") { didSet { store(driftSeconds, "driftSeconds") } }
+    /// How much the speed of that change varies itself.
+    @Published var driftRestless = AppModel.stored("driftRestless") { didSet { store(driftRestless, "driftRestless") } }
+    /// Largest / smallest target size in the demo and automatic movement.
+    @Published var widthSpread = AppModel.stored("widthSpread") { didSet { store(widthSpread, "widthSpread") } }
+    /// Extra tempo difference from one movement to the next (log-scale SD).
+    @Published var moveTempoSpread = AppModel.stored("moveTempoSpread") { didSet { store(moveTempoSpread, "moveTempoSpread") } }
+
+    var randomnessIsDefault: Bool {
+        abs(tempoDrift - 0.12) < 1e-9 && abs(sizeDrift - 0.35) < 1e-9 && abs(driftSeconds - 45) < 1e-9
+            && abs(driftRestless - 0.7) < 1e-9 && abs(widthSpread - 3.3) < 1e-9 && abs(moveTempoSpread) < 1e-9
+    }
+
+    func resetRandomness() {
+        tempoDrift = 0.12
+        sizeDrift = 0.35
+        driftSeconds = 45
+        driftRestless = 0.7
+        widthSpread = 3.3
+        moveTempoSpread = 0
+    }
+
+    /// The slow drift as set under Willekeur.
+    var variationSettings: SlowVariation {
+        SlowVariation(tempoSD: tempoDrift, tempoTau: driftSeconds, sizeSD: sizeDrift, sizeTau: driftSeconds * 2,
+                      paceSD: driftRestless, paceTau: max(150, driftSeconds * 3))
+    }
+
+    /// Target sizes for the demo and automatic movement: around the Doelgrootte setting,
+    /// from smallest to largest as wide as `widthSpread`.
+    var wanderWidths: ClosedRange<Double> {
+        let half = widthSpread.squareRoot()
+        let low = max(6, targetWidth / half)
+        return low...max(low + 1, min(400, targetWidth * half))
     }
 
     // Actions
@@ -199,10 +252,15 @@ final class AppModel: ObservableObject {
 
     func regeneratePreview() {
         let session = MotionSession(profile: effectiveProfile, library: effectiveLibrary)
+        session.moveTempoSD = moveTempoSpread
         let origin = AppModel.previewOrigin
         let target = AppModel.previewTarget
+        let varies = slowVariation
+        let drift = variationSettings
         preview = (0..<5).map { _ in
-            [TrajectorySample(t: 0, position: origin)] + session.move(from: origin, to: target, targetWidth: targetWidth)
+            // Each line at its own moment of the slow drift, so the sliders show their effect.
+            if varies { session.enableSlowVariation(drift) }
+            return [TrajectorySample(t: 0, position: origin)] + session.move(from: origin, to: target, targetWidth: targetWidth)
         }
     }
 
@@ -211,10 +269,11 @@ final class AppModel: ObservableObject {
     func runDemo() {
         let count = demoCount
         let width = targetWidth
+        let widths = wanderWidths
         let options = wanderOptions
         perform("Demo") { driver, session, progress in
             try IdleWander.run(driver: driver, session: session, options: options, style: .demo,
-                               widthRange: max(8, width * 0.6)...max(10, width * 2), steps: count) { i in
+                               widthRange: widths, steps: count) { i in
                 if let v = session.variation {
                     progress(String(format: "Demo %ld van %ld… (nu tempo %.2f×, doelgrootte %.0f pt)",
                                     i, count, session.profile.speedFactor * v.tempo, width * v.size))
@@ -277,6 +336,8 @@ final class AppModel: ObservableObject {
         let profile = effectiveProfile
         let library = effectiveLibrary
         let varies = slowVariation
+        let drift = variationSettings
+        let moveSpread = moveTempoSpread
         let keepAwake = self.keepAwake
         let guardOn = guardEnabled || idle
         let flag = stopFlag
@@ -293,7 +354,8 @@ final class AppModel: ObservableObject {
                 driver.shouldStop = { flag.value }
             }
             let session = MotionSession(profile: profile, library: library)
-            if varies { session.enableSlowVariation() }
+            if varies { session.enableSlowVariation(drift) }
+            session.moveTempoSD = moveSpread
             let progress: (String) -> Void = { text in
                 DispatchQueue.main.async { self?.status = text }
             }
@@ -365,6 +427,7 @@ final class AppModel: ObservableObject {
         guard trusted else { return }
         let minutes = Int(idleMinutes)
         let options = wanderOptions
+        let widths = wanderWidths
         // Our own movement counts as activity for macOS, so the screen would never sleep.
         // Unless asked to keep it awake, stop when macOS would have let it rest.
         var deadline: Date? = nil
@@ -383,7 +446,8 @@ final class AppModel: ObservableObject {
                 driver.shouldStop = { previous?() == true || Date() >= deadline }
             }
             do {
-                try IdleWander.run(driver: driver, session: session, options: options, style: .idle)
+                try IdleWander.run(driver: driver, session: session, options: options, style: .idle,
+                                   widthRange: widths)
             } catch DriverError.cancelled where deadline.map({ Date() >= $0 }) ?? false {
                 DispatchQueue.main.async { self?.restedAt = Date() }
                 // Returning normally ends with the message below.
