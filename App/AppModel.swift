@@ -138,6 +138,8 @@ final class AppModel: ObservableObject {
     private var activityToken: NSObjectProtocol?
     private var statusBar: StatusBarController?
     private var hotKey: HotKey?
+    /// Updates the app from the folder it was built from.
+    let updater = Updater()
     /// Whether the system-wide shortcut could be registered (another app may own it).
     @Published private(set) var hotKeyAvailable = false
     private var mainWindow: NSWindow?
@@ -394,6 +396,7 @@ final class AppModel: ObservableObject {
     func installStatusItem() {
         applyAppIcon()
         if statusBar == nil { statusBar = StatusBarController(model: self) }
+        updater.startAutomaticChecks()
         if hotKey == nil {
             hotKey = HotKey { [weak self] in self?.toggleIdleFromShortcut() }
             hotKeyAvailable = hotKey != nil

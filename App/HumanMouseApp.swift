@@ -19,11 +19,19 @@ struct HumanMouseApp: App {
             ContentView()
                 .environmentObject(model)
                 .environmentObject(calibration)
+                .environmentObject(model.updater)
                 .frame(minWidth: 900, minHeight: 640)
         }
         .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
             SidebarCommands()
+            CommandGroup(after: .appInfo) {
+                Button("Zoek naar updates…") {
+                    model.updater.check()
+                    model.openSettings()
+                }
+                .disabled(!model.updater.canUpdate)
+            }
             // One main window: the menu bar brings it back after closing.
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .sidebar) {
@@ -55,6 +63,7 @@ struct HumanMouseApp: App {
         Settings {
             SettingsView()
                 .environmentObject(model)
+                .environmentObject(model.updater)
         }
     }
 }

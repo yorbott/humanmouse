@@ -464,3 +464,87 @@ struct LegendItem: View {
         }
     }
 }
+
+/// The state of an update with its action. Compact: only shown when there is something
+/// to do (sidebar, menu bar panel). Full: always shows the state (Settings).
+struct UpdateCard: View {
+    @EnvironmentObject var updater: Updater
+    var compact: Bool
+
+    var body: some View {
+        switch updater.state {
+        case let .available(changes):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.title3)
+                        .foregroundColor(.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Update beschikbaar").font(.callout.weight(.semibold))
+                        Text(changes.count == 1 ? "1 wijziging" : "\(changes.count) wijzigingen")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                if !compact {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(changes.prefix(6).enumerated()), id: \.offset) { item in
+                            Text("• " + item.element)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
+                        if changes.count > 6 {
+                            Text("en nog \(changes.count - 6)…").font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                }
+                Button(action: { updater.update() }) {
+                    Text("Werk bij en herstart").frame(maxWidth: compact ? .infinity : nil)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(compact ? .small : .regular)
+            }
+            .padding(compact ? 10 : 0)
+            .background(compact ? RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.accentColor.opacity(0.1)) : nil)
+        case let .updating(step):
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(step).font(.callout).lineLimit(2)
+                Spacer(minLength: 0)
+            }
+            .padding(compact ? 10 : 0)
+            .background(compact ? RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.05)) : nil)
+        case let .failed(message):
+            VStack(alignment: .leading, spacing: 6) {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Button("Probeer opnieuw") { updater.check() }
+                    .controlSize(.small)
+            }
+            .padding(compact ? 10 : 0)
+        case .checking where !compact:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Controleren…").font(.callout).foregroundColor(.secondary)
+                Spacer()
+            }
+        case .upToDate where !compact:
+            Label("Je hebt de nieuwste versie", systemImage: "checkmark.circle.fill")
+                .font(.callout)
+                .foregroundColor(.green)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .idle where !compact:
+            Text("Nog niet gecontroleerd")
+                .font(.callout)
+                .foregroundColor(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        default:
+            EmptyView()
+        }
+    }
+}

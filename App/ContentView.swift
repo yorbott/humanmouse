@@ -39,6 +39,7 @@ struct ContentView: View {
 
 struct Sidebar: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var updater: Updater
 
     var body: some View {
         List {
@@ -61,7 +62,16 @@ struct Sidebar: View {
         }
         .listStyle(.sidebar)
         .frame(minWidth: 200)
-        .safeAreaInset(edge: .bottom) { idleFooter }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 0) {
+                if updater.needsAttention {
+                    UpdateCard(compact: true)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 10)
+                }
+                idleFooter
+            }
+        }
     }
 
     /// Automatic movement at a glance, always in view.

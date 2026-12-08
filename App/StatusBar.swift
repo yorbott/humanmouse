@@ -17,6 +17,7 @@ final class StatusBarController: NSObject {
 
         let panel = MenuBarPanel(close: { [weak self] in self?.popover.performClose(nil) })
             .environmentObject(model)
+            .environmentObject(model.updater)
         popover.contentViewController = NSHostingController(rootView: panel)
         popover.behavior = .transient  // closes when you click elsewhere
         popover.animates = true
@@ -79,6 +80,8 @@ struct MenuBarPanel: View {
             startStopButton
 
             idleCard
+
+            UpdateCard(compact: true)
 
             HStack {
                 Text("Profiel")

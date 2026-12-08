@@ -12,6 +12,40 @@ struct SettingsView: View {
         .frame(width: 500)
     }
 
+    @EnvironmentObject var updater: Updater
+
+    @ViewBuilder
+    private var updatesSection: some View {
+        SettingsSection("Updates",
+                        footer: updater.signedAdHoc && updater.canUpdate
+                            ? "Na een update kan macOS opnieuw om toestemming voor Toegankelijkheid vragen, omdat de app zonder vaste ondertekening wordt gebouwd."
+                            : nil) {
+            if updater.canUpdate {
+                SettingRow("Versie", subtitle: "Gebouwd uit commit \(updater.currentCommit)\(checkedText)") {
+                    Button("Zoek naar updates") { updater.check() }
+                        .disabled(updater.isBusy)
+                }
+                RowDivider()
+                UpdateCard(compact: false)
+                    .padding(Design.rowPadding)
+            } else {
+                SettingRow("Bijwerken vanuit de app",
+                           subtitle: "Bouw de app één keer opnieuw met make app in de map van HumanMouse; daarna kan hij zichzelf bijwerken.") {
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    private var checkedText: String {
+        guard let date = updater.lastChecked else { return "" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "nl_NL")
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return " · gecontroleerd om \(f.string(from: date))"
+    }
+
     private var general: some View {
         VStack(alignment: .leading, spacing: 20) {
             SettingsSection("Opstarten") {
@@ -31,6 +65,8 @@ struct SettingsView: View {
                 RowDivider()
                 SettingRow("Stop", subtitle: "Zelf de muis bewegen stopt ook.") { KeyCaps(keys: "⎋") }
             }
+
+            updatesSection
 
             SettingsSection("Toestemming") {
                 SettingRow("Toegankelijkheid",

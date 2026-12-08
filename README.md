@@ -111,6 +111,11 @@ Elke keer dat je de app opnieuw bouwt, moet je de Toegankelijkheid-toestemming o
 
 Zie je in het Dock een leeg icoon? macOS bewaart iconen in een cache. `make app` vernieuwt die nu zelf. Helpt dat niet, herstart dan het Dock met `killall Dock`.
 
+
+### Bijwerken vanuit de app
+
+Na één keer `make app` weet de app uit welke map hij gebouwd is. Hij kijkt dan zelf af en toe of er een nieuwe versie is. Is die er, dan verschijnt *Update beschikbaar* in de zijbalk en in het menubalkpaneel. *Werk bij en herstart* doet `git pull` en `make app` in die map en start de nieuwe versie. Handmatig controleren kan via *HumanMouse › Zoek naar updates…*. Zonder app kan het ook met `make update`.
+
 ### Toestemming na een nieuwe build
 
 Zonder vast certificaat ziet macOS elke nieuwe build als een ander programma. De oude regel in Toegankelijkheid werkt dan niet meer, en er verschijnt geen nieuwe. Reset de toestemming:

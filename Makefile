@@ -11,9 +11,18 @@ UNIVERSAL := .build/apple/Products/Release/humanmouse
 # macOS caches app icons. Touching the bundle and re-registering it makes Finder and the
 # Dock pick up a new or changed icon.
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+# Records where the app was built from, so it can update itself (Instellingen › Updates).
+PLISTBUDDY := /usr/libexec/PlistBuddy
+STAMP_PLIST = $(PLISTBUDDY) -c "Add :HMSourceDirectory string $(CURDIR)" \
+	-c "Add :HMSourceCommit string $$(git rev-parse --short HEAD 2>/dev/null || echo onbekend)" \
+	-c "Add :HMSignIdentity string $(SIGN_ID)" $(APP)/Contents/Info.plist
+# The binary is built next to the bundle and renamed into place: a running copy of the
+# app keeps its own file, so the app can rebuild itself while it runs.
+INSTALL_BINARY = cp .build/app/HumanMouse $(APP)/Contents/MacOS/HumanMouse.new && \
+	mv -f $(APP)/Contents/MacOS/HumanMouse.new $(APP)/Contents/MacOS/HumanMouse
 REFRESH_ICON = touch $(APP); if [ -x $(LSREGISTER) ]; then $(LSREGISTER) -f $(APP); fi
 
-.PHONY: build build-swiftc universal app app-universal icon reset-permission test install clean demo-svg
+.PHONY: build build-swiftc universal app app-universal update icon reset-permission test install clean demo-svg
 
 # Native build for the machine you are on (Intel or Apple Silicon).
 build:
@@ -36,25 +45,34 @@ universal:
 
 # The SwiftUI app (macOS 12+), built with plain swiftc so it works without SwiftPM.
 app:
-	mkdir -p $(APP)/Contents/MacOS
+	mkdir -p $(APP)/Contents/MacOS .build/app
 	swiftc -O -parse-as-library -module-name HumanMouse -target $(ARCH)-apple-macos12.0 \
-		$(APP_SOURCES) -o $(APP)/Contents/MacOS/HumanMouse
+		$(APP_SOURCES) -o .build/app/HumanMouse
+	$(INSTALL_BINARY)
 	mkdir -p $(APP)/Contents/Resources
 	cp App/Info.plist $(APP)/Contents/Info.plist
+	$(STAMP_PLIST)
 	cp App/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	codesign --force --sign "$(SIGN_ID)" $(APP)
 	@$(REFRESH_ICON)
 	@echo "signed with: $(SIGN_ID)"
 	@echo "app: $(APP)  (open with: open $(APP))"
 
+# Fetches the latest version and rebuilds the app (what the update button in the app does).
+update:
+	git pull --ff-only
+	$(MAKE) app
+
 # The app as one binary for Intel and Apple Silicon.
 app-universal:
 	mkdir -p $(APP)/Contents/MacOS .build/app
 	swiftc -O -parse-as-library -module-name HumanMouse -target x86_64-apple-macos12.0 $(APP_SOURCES) -o .build/app/HumanMouse-x86_64
 	swiftc -O -parse-as-library -module-name HumanMouse -target arm64-apple-macos12.0 $(APP_SOURCES) -o .build/app/HumanMouse-arm64
-	lipo -create .build/app/HumanMouse-x86_64 .build/app/HumanMouse-arm64 -output $(APP)/Contents/MacOS/HumanMouse
+	lipo -create .build/app/HumanMouse-x86_64 .build/app/HumanMouse-arm64 -output .build/app/HumanMouse
+	$(INSTALL_BINARY)
 	mkdir -p $(APP)/Contents/Resources
 	cp App/Info.plist $(APP)/Contents/Info.plist
+	$(STAMP_PLIST)
 	cp App/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	codesign --force --sign "$(SIGN_ID)" $(APP)
 	@$(REFRESH_ICON)
