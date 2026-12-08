@@ -151,11 +151,19 @@ humanmouse idle --after 120
 
 Klikken en scrollen van HumanMouse zelf tellen niet als "je bent terug". Alleen jouw eigen toetsen, klikken en scrolls stoppen het.
 
+Hoe vaak er geklikt en gescrold wordt, en hoe een scrollbeweging eruitziet, leert HumanMouse van je **vrije opname** (zie hieronder). Zonder opname gelden de standaardwaarden.
+
+**Sluimer.** Standaard stopt automatisch bewegen zodra je scherm volgens je instellingen zou gaan sluimeren of de schermbeveiliging zou starten, en wacht het tot je terug bent. Met *Doorgaan tijdens sluimer* blijft het bewegen en blijft het scherm dus wakker. Bij een vergrendeld scherm stopt het altijd.
+
+**Sneltoets.** Met ⌃⌥⌘I zet je automatisch bewegen aan of uit, vanuit elke app. Je hoort een kort geluid.
+
+**Starten bij inloggen.** Met *Start bij inloggen* opent HumanMouse zonder venster als je inlogt en staat het alleen in de menubalk. Dit maakt `~/Library/LaunchAgents/com.github.yorbott.humanmouse.plist` aan.
+
 ## Je eigen bewegingen leren en nabootsen
 
 1. **Gegevens verzamelen.** Kies een van deze drie:
    - **Kalibreren** in de app (aanbevolen). De doelen en hun grootte zijn bekend, dus ook je nauwkeurigheid, je pauze vóór een klik en je klikduur worden gemeten.
-   - **Vrije opname** in de app: hij neemt op terwijl je je Mac gewoon gebruikt.
+   - **Vrije opname** in de app: hij neemt op terwijl je je Mac gewoon gebruikt. Hij telt ook je klikken en de tikken van je scrollwiel (alleen meeluisteren, er wordt niets tegengehouden), zodat automatisch bewegen even vaak klikt en scrolt als jij.
    - **Opname via de terminal:**
 
      ```bash
@@ -172,7 +180,8 @@ Klikken en scrollen van HumanMouse zelf tellen niet als "je bent terug". Alleen 
 3. **Schatten.** HumanMouse begint met directe schattingen en simuleert dan precies dezelfde bewegingen (zelfde start, doel en grootte). Elke parameter wordt bijgesteld tot de nagebootste bewegingen, gemeten met exact dezelfde code, dezelfde statistieken hebben als die van jou.
 4. **Vergelijken.** Je krijgt een tabel *jij tegenover nagebootst*, een Fitts-grafiek en dezelfde bewegingen naast elkaar getekend.
 5. **Opslaan en samenvoegen.** *Opslaan als Mijn profiel* voegt de bewegingen toe aan je eerder opgeslagen bewegingen en leert het profiel opnieuw op alles samen. Meerdere kalibratierondes worden zo één profiel. Met *Begin opnieuw…* wis je alles.
-6. **Bewaren of delen.** *Exporteer opname…* bewaart je ruwe bewegingen als JSON (bij kalibratie met de echte doelen). Via *Importeer…* analyseer je er later een of meer tegelijk, of in de terminal met `humanmouse learn ronde1.json ronde2.json`.
+6. **Testen.** Onder *Echt of nep* zie je steeds een echte beweging van jou en een nagebootste naast elkaar, in willekeurige volgorde. Gemiddeld rond 5 van de 10 goed betekent dat je ze niet uit elkaar houdt.
+7. **Bewaren of delen.** *Exporteer opname…* bewaart je ruwe bewegingen als JSON (bij kalibratie met de echte doelen). Via *Importeer…* analyseer je er later een of meer tegelijk, of in de terminal met `humanmouse learn ronde1.json ronde2.json`.
 
 ### Hoe *Mijn profiel* beweegt
 
