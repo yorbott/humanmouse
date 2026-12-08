@@ -29,6 +29,8 @@ struct MoveView: View {
 
                     SliderRow(title: "Tempo", value: $model.speed, range: 0.5...2, format: "%.2f×")
                     SliderRow(title: "Doelgrootte", value: $model.targetWidth, range: 8...160, format: "%.0f pt")
+                    Toggle("Tempo en doelgrootte langzaam laten variëren", isOn: $model.slowVariation)
+                        .help("De sliders zijn dan het gemiddelde. Het echte tempo en de nauwkeurigheid dwalen er in de loop van tientallen seconden omheen, zoals bij een mens wiens aandacht en vermoeidheid wisselen.")
                     HStack {
                         Toggle("Eigen meetfrequentie", isOn: $model.useCustomRate)
                         Spacer()

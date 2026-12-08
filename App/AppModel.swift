@@ -45,6 +45,10 @@ final class AppModel: ObservableObject {
     @Published var useCustomRate = false
     @Published var rate: Double = 125
     @Published var leftHanded = false
+    /// Tempo and target size drift slowly around the slider values while moving.
+    @Published var slowVariation = UserDefaults.standard.object(forKey: "slowVariation") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(slowVariation, forKey: "slowVariation") }
+    }
 
     // Actions
     @Published var guardEnabled = true
@@ -151,7 +155,12 @@ final class AppModel: ObservableObject {
         perform("Demo") { driver, session, progress in
             let bounds = MacMouseDriver.mainDisplayBounds().insetBy(dx: 80, dy: 80)
             for i in 0..<count {
-                progress("Demo \(i + 1) van \(count)…")
+                if let v = session.variation {
+                    progress(String(format: "Demo %ld van %ld… (nu tempo %.2f×, doelgrootte %.0f pt)",
+                                    i + 1, count, session.profile.speedFactor * v.tempo, width * v.size))
+                } else {
+                    progress("Demo \(i + 1) van \(count)…")
+                }
                 let target = Vec2(
                     session.uniform(Double(bounds.minX)...Double(bounds.maxX)),
                     session.uniform(Double(bounds.minY)...Double(bounds.maxY)))
@@ -213,6 +222,7 @@ final class AppModel: ObservableObject {
 
         let profile = effectiveProfile
         let library = effectiveLibrary
+        let varies = slowVariation
         let guardOn = guardEnabled || idle
         let flag = stopFlag
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
@@ -225,6 +235,7 @@ final class AppModel: ObservableObject {
                 driver.shouldStop = { flag.value }
             }
             let session = MotionSession(profile: profile, library: library)
+            if varies { session.enableSlowVariation() }
             let progress: (String) -> Void = { text in
                 DispatchQueue.main.async { self?.status = text }
             }

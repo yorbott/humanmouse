@@ -36,6 +36,7 @@ OPTIONS
   --hand left|right
   --seed N         reproduce an exact movement
   --no-guard       do not abort when you move the real mouse during playback
+  --steady         demo/idle: keep tempo and target size constant (default: they drift slowly)
 
 Coordinates are macOS global points: (0, 0) is the top-left of the main display.
 Stop any time with Ctrl-C, or just grab the mouse: playback aborts when it detects you.

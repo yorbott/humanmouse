@@ -91,7 +91,7 @@ humanmouse demo --count 15
 
 Coördinaten zijn macOS-schermpunten, met (0, 0) linksboven op het hoofdscherm.
 
-**Opties:** `--width` (doelgrootte in punten, standaard 24), `--profile standard|relaxed|precise|fast`, `--speed 1.3`, `--rate 500` (Hz), `--hand left`, `--seed 42`, `--no-guard`.
+**Opties:** `--steady` (bij `demo` en `idle`: tempo en doelgrootte niet laten variëren), `--width` (doelgrootte in punten, standaard 24), `--profile standard|relaxed|precise|fast`, `--speed 1.3`, `--rate 500` (Hz), `--hand left`, `--seed 42`, `--no-guard`.
 
 **Veiligheid:** zodra je zelf de muis beweegt, stopt het afspelen. Ctrl-C laat ook altijd een ingedrukte knop los.
 
@@ -103,7 +103,7 @@ make app && open dist/HumanMouse.app
 
 De app heeft drie onderdelen:
 
-- **Bewegen:** kies een profiel, stel tempo en doelgrootte in, bekijk een live voorbeeld en start een demo, of beweeg/klik naar een punt (aan te wijzen met de cursor).
+- **Bewegen:** kies een profiel, stel tempo en doelgrootte in (standaard het gemiddelde: ze dwalen er tijdens het bewegen langzaam omheen, zoals aandacht en vermoeidheid bij een mens), bekijk een live voorbeeld en start een demo, of beweeg/klik naar een punt (aan te wijzen met de cursor).
 - **Kalibreren:** een korte oefening (40 doelen, ongeveer 1 minuut) die jouw manier van bewegen leert.
 - **Analyse:** vergelijkt jouw bewegingen met nagebootste. Opslaan als *Mijn profiel* maakt het profiel beschikbaar in de app en in de CLI (`--profile mine`).
 

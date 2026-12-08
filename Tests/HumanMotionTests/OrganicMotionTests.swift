@@ -163,4 +163,42 @@ final class OrganicMotionTests: XCTestCase {
         let back = try TrialRecording.load(from: url)
         XCTAssertEqual(back.trials, some)
     }
+
+    // MARK: Slow variation
+
+    func testSlowVariationDriftsSlowlyAndStaysBounded() {
+        var rng = HumanRNG(seed: 20)
+        var v = SlowVariation()
+        var tempos: [Double] = []
+        var biggestJump = 0.0
+        for _ in 0..<3000 {
+            let before = v.tempo
+            v.advance(by: 1, rng: &rng)
+            biggestJump = max(biggestJump, abs(log(v.tempo / before)))
+            tempos.append(v.tempo)
+        }
+        let logs = tempos.map { log($0) }
+        XCTAssertEqual(Stats.mean(logs), 0, accuracy: 0.05)
+        XCTAssertEqual(Stats.sd(logs), 0.12, accuracy: 0.04)
+        XCTAssertLessThan(biggestJump, 0.15, "one second changes the tempo only a little")
+        XCTAssertTrue(tempos.allSatisfy { $0 > 0.6 && $0 < 1.5 })
+    }
+
+    func testSessionAppliesSlowVariation() {
+        let session = MotionSession(profile: .standard, seed: 21)
+        session.enableSlowVariation(SlowVariation(tempoSD: 0.3, tempoTau: 5))
+        var cursor = Vec2(100, 100)
+        var durations: [Double] = []
+        for i in 0..<40 {
+            let target = i % 2 == 0 ? Vec2(900, 500) : Vec2(100, 100)
+            let samples = session.move(from: cursor, to: target, targetWidth: 30)
+            durations.append(samples.last!.t)
+            cursor = samples.last!.position
+            _ = session.hover(at: cursor, duration: 2)
+        }
+        XCTAssertGreaterThan(session.clock, 80)
+        XCTAssertEqual(session.profile.speedFactor, 1, "the setting itself is not changed")
+        // The same movement takes clearly different times as the tempo drifts.
+        XCTAssertGreaterThan(durations.max()! / durations.min()!, 1.4)
+    }
 }

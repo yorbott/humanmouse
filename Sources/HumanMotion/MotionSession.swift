@@ -18,6 +18,13 @@ public final class MotionSession {
     /// Your own recorded movements. When set (and large enough), movements are built from
     /// them, with the feedback-controlled hand for the rest.
     public var library: MotionLibrary?
+    /// When set, tempo and target size drift slowly around the profile's values.
+    public var variation: SlowVariation? {
+        didSet { variationTime = clock }
+    }
+    /// Seconds of generated motion (movements and hovers) so far.
+    public private(set) var clock = 0.0
+    private var variationTime = 0.0
     public let seed: UInt64
     private var rng: HumanRNG
     private var noise: MotorNoise
@@ -64,7 +71,29 @@ public final class MotionSession {
         return samples
     }
 
+    /// Turns slow variation on with a random starting point.
+    public func enableSlowVariation(_ v: SlowVariation = SlowVariation()) {
+        var v = v
+        v.randomize(rng: &rng)
+        variation = v
+    }
+
     public func move(from cursor: Vec2, to target: Vec2, targetWidth: Double = 24) -> [TrajectorySample] {
+        var width = targetWidth
+        let baseSpeed = profile.speedFactor
+        if var v = variation {
+            v.advance(by: clock - variationTime, rng: &rng)
+            variation = v
+            profile.speedFactor = baseSpeed * v.tempo
+            width = clamp(targetWidth * v.size, 4, 400)
+        }
+        defer { profile.speedFactor = baseSpeed }
+        let samples = generateMove(from: cursor, to: target, targetWidth: width)
+        clock += samples.last?.t ?? 0
+        return samples
+    }
+
+    private func generateMove(from cursor: Vec2, to target: Vec2, targetWidth: Double) -> [TrajectorySample] {
         guard let library = library, library.isUsable else {
             return render(plan(from: cursor, to: target, targetWidth: targetWidth))
         }
@@ -84,8 +113,8 @@ public final class MotionSession {
 
     private func handPath(from start: Vec2, to target: Vec2, width: Double, library: MotionLibrary) -> DensePath {
         let d = start.distance(to: target)
-        let variation = rng.logNormal(median: 1, sigma: clamp(profile.durationSigma, 0.04, 0.2))
-        let duration = library.predictedDuration(distance: d, width: width) * variation / max(profile.speedFactor, 0.1)
+        let jitter = rng.logNormal(median: 1, sigma: clamp(profile.durationSigma, 0.04, 0.2))
+        let duration = library.predictedDuration(distance: d, width: width) * jitter / max(profile.speedFactor, 0.1)
         let settings = FeedbackHand.settings(distance: d, width: width, duration: duration, profile: profile, rng: &rng)
         return FeedbackHand.path(from: start, to: target, settings: settings, rng: &rng)
     }
@@ -122,6 +151,7 @@ public final class MotionSession {
             let offset = noise.step(dt: dt, velocity: .zero, profile: profile, rng: &rng)
             samples.append(TrajectorySample(t: t, position: intended + offset))
         }
+        clock += duration
         return samples
     }
 
@@ -144,12 +174,13 @@ public final class MotionSession {
 
     /// A natural pause between actions (s).
     public func thinkingPause(median: Double = 0.45) -> Double {
-        min(4, rng.logNormal(median: median, sigma: 0.5))
+        // In a slower phase you also pause a little longer between actions.
+        min(4, rng.logNormal(median: median / (variation?.tempo ?? 1), sigma: 0.5))
     }
 
     /// A pause while idling at the desk: usually a few seconds, sometimes much longer.
     public func idlePause() -> Double {
-        min(30, max(0.8, rng.logNormal(median: 4, sigma: 0.8)))
+        min(30, max(0.8, rng.logNormal(median: 4 / (variation?.tempo ?? 1), sigma: 0.8)))
     }
 
     public func uniform(_ range: ClosedRange<Double>) -> Double {

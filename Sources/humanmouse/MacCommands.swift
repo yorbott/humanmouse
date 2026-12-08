@@ -27,6 +27,10 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
     driver.guardEnabled = !args.flags.contains("no-guard")
     let width = try args.double("width") ?? 24
     defer { driver.releaseHeldButton() }
+    // Long-running commands drift in tempo and precision, like a person; --steady turns it off.
+    if (command == "demo" || command == "idle") && !args.flags.contains("steady") {
+        session.enableSlowVariation()
+    }
 
     switch command {
     case "move":
