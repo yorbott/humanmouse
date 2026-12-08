@@ -240,4 +240,34 @@ public enum ProfileStore {
     public static func savePersonal(_ profile: HumanProfile) throws {
         try save(profile, to: personalProfileURL)
     }
+
+    /// Your recorded movements, from which profile "mine" generates its movements.
+    public static var personalRecordingURL: URL {
+        personalProfileURL.deletingLastPathComponent().appendingPathComponent("movements.json")
+    }
+
+    public static func savePersonalRecording(_ recording: TrialRecording) throws {
+        try FileManager.default.createDirectory(at: personalRecordingURL.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try recording.save(to: personalRecordingURL)
+    }
+
+    /// Adds movements to the saved ones (skipping any already saved) and keeps the most
+    /// recent `limit`. Calibrating a few times therefore builds a richer library.
+    @discardableResult
+    public static func addToPersonalRecording(_ trials: [Trial], source: String, limit: Int = 800) throws -> TrialRecording {
+        var all = (try? TrialRecording.load(from: personalRecordingURL))?.trials ?? []
+        for trial in trials where !all.contains(trial) { all.append(trial) }
+        if all.count > limit { all.removeFirst(all.count - limit) }
+        let recording = TrialRecording(source: source, trials: all)
+        try savePersonalRecording(recording)
+        return recording
+    }
+
+    /// The library built from your saved movements, or nil if there are too few.
+    public static func loadPersonalLibrary() -> MotionLibrary? {
+        guard let recording = try? TrialRecording.load(from: personalRecordingURL) else { return nil }
+        let library = MotionLibrary(trials: recording.trials)
+        return library.isUsable ? library : nil
+    }
 }

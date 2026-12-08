@@ -162,6 +162,15 @@ humanmouse idle --after 120
 4. **Vergelijken.** Je krijgt een tabel *jij tegenover nagebootst*, een Fitts-grafiek en dezelfde bewegingen naast elkaar getekend.
 5. **Bewaren of delen.** *Exporteer opname…* bewaart je ruwe bewegingen als JSON (bij kalibratie met de echte doelen). Via *Importeer…* analyseer je ze later opnieuw, of in de terminal met `humanmouse learn opname.json`.
 
+### Hoe *Mijn profiel* beweegt
+
+Met *Opslaan als Mijn profiel* bewaart HumanMouse ook je bewegingen zelf (naast eerdere, dus vaker kalibreren geeft een rijkere bibliotheek). Vanaf 12 bruikbare bewegingen worden nieuwe bewegingen daaruit opgebouwd:
+
+1. **Bibliotheek van je eigen bewegingen.** Voor elke nieuwe beweging kiest HumanMouse opgenomen bewegingen met een vergelijkbare afstand, richting en doelgrootte. Hij draait en rekt ze naar het nieuwe begin- en eindpunt, mengt er een tweede doorheen, varieert het tempo en landt binnen het doel zoals jij dat deed. Jouw eigenaardigheden blijven zo behouden, en geen twee bewegingen zijn gelijk.
+2. **Virtuele hand met terugkoppeling.** Waar niets vergelijkbaars is opgenomen (bijvoorbeeld een veel langere afstand), en voor een laatste correctie, stuurt een gesimuleerde hand de cursor naar het doel. De eerste slag is blind en net te hard of te zacht. Daarna ziet de hand met ongeveer 90 ms vertraging waar de cursor is, en stuurt bij. Doorschieten en terugveren ontstaan daardoor vanzelf, zonder boogjes per correctie.
+
+In *Analyse* zie je de vergelijking met deze nagebootste bewegingen. Elke beweging wordt daar nagebootst zonder zijn eigen opname, dus het is een eerlijke test. Met de keuze *Alleen het model* vergelijk je met het oude, parametrische model, dat de andere profielen gebruiken.
+
 Daarna gebruik je het profiel zo:
 
 ```bash
@@ -178,6 +187,9 @@ Sources/HumanMotion/      puur bewegingsmodel (portable, getest)
   HumanProfile.swift        alle parameters en presets
   MotionLearning.swift      meten, profiel schatten, vergelijken
   TrialRecording.swift      opnames bewaren en laden (JSON)
+  MotionLibrary.swift       bewegingen opbouwen uit je eigen opnames
+  FeedbackHand.swift        virtuele hand met optimale terugkoppeling (LQR, visuele vertraging)
+  DensePath.swift           gedeeld padformaat
   MacMouseDriver.swift      CGEvent-driver en recorder (alleen macOS)
 Sources/humanmouse/       CLI
 App/                      SwiftUI-app (make app)

@@ -15,13 +15,17 @@ public struct TrajectorySample: Sendable, Equatable, Codable {
 /// state across movements, hovers and clicks, so a sequence of actions is continuous.
 public final class MotionSession {
     public var profile: HumanProfile
+    /// Your own recorded movements. When set (and large enough), movements are built from
+    /// them, with the feedback-controlled hand for the rest.
+    public var library: MotionLibrary?
     public let seed: UInt64
     private var rng: HumanRNG
     private var noise: MotorNoise
 
-    public init(profile: HumanProfile = .standard, seed: UInt64? = nil) {
+    public init(profile: HumanProfile = .standard, seed: UInt64? = nil, library: MotionLibrary? = nil) {
         let s = seed ?? UInt64.random(in: 0...UInt64.max)
         self.profile = profile
+        self.library = library
         self.seed = s
         var r = HumanRNG(seed: s)
         self.noise = MotorNoise(profile: profile, rng: &r)
@@ -61,7 +65,48 @@ public final class MotionSession {
     }
 
     public func move(from cursor: Vec2, to target: Vec2, targetWidth: Double = 24) -> [TrajectorySample] {
-        render(plan(from: cursor, to: target, targetWidth: targetWidth))
+        guard let library = library, library.isUsable else {
+            return render(plan(from: cursor, to: target, targetWidth: targetWidth))
+        }
+        let start = cursor - noise.offset
+        if var path = library.synthesize(from: start, to: target, width: targetWidth,
+                                         speedFactor: profile.speedFactor, rng: &rng) {
+            // A recorded movement already has your tremor and sensor steps: no extra noise.
+            // If it lands outside the target, the hand corrects the last bit with feedback.
+            if path.end.distance(to: target) > max(2, targetWidth * 0.55) {
+                path.append(handPath(from: path.end, to: target, width: targetWidth, library: library))
+            }
+            return render(path, addNoise: false)
+        }
+        // Nothing similar recorded (e.g. a much longer distance): the feedback hand.
+        return render(handPath(from: start, to: target, width: targetWidth, library: library), addNoise: true)
+    }
+
+    private func handPath(from start: Vec2, to target: Vec2, width: Double, library: MotionLibrary) -> DensePath {
+        let d = start.distance(to: target)
+        let variation = rng.logNormal(median: 1, sigma: clamp(profile.durationSigma, 0.04, 0.2))
+        let duration = library.predictedDuration(distance: d, width: width) * variation / max(profile.speedFactor, 0.1)
+        let settings = FeedbackHand.settings(distance: d, width: width, duration: duration, profile: profile, rng: &rng)
+        return FeedbackHand.path(from: start, to: target, settings: settings, rng: &rng)
+    }
+
+    /// Samples a path at the mouse's report rate; optionally adds neuromotor noise.
+    public func render(_ path: DensePath, addNoise: Bool) -> [TrajectorySample] {
+        var samples: [TrajectorySample] = []
+        let end = path.duration
+        guard end > 0 else { return samples }
+        samples.reserveCapacity(Int(end * profile.pollingRate) + 4)
+        var t = 0.0
+        while t < end {
+            let next = min(t + nextReportInterval(), end)
+            let dt = next - t
+            t = next
+            let offset = addNoise
+                ? noise.step(dt: dt, velocity: path.velocity(at: t), profile: profile, rng: &rng)
+                : noise.offset
+            samples.append(TrajectorySample(t: t, position: path.position(at: t) + offset))
+        }
+        return samples
     }
 
     /// A resting hand for `duration` seconds: only tremor and drift remain. After pixel

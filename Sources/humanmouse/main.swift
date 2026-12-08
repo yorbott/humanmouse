@@ -53,7 +53,7 @@ commandArgs.positional.removeFirst()
 
 do {
     let profile = try commandArgs.profile()
-    let session = MotionSession(profile: profile, seed: try commandArgs.seed())
+    let session = MotionSession(profile: profile, seed: try commandArgs.seed(), library: commandArgs.library())
 
     switch command {
     case "simulate":
@@ -142,13 +142,14 @@ func runLearn(_ args: Arguments) throws {
     }
     print("fitting a profile to \(trials.count) movements...")
     let report = try ProfileFitter.fit(trials)
-    print(LearnReportFormatter.table(report))
+    print(LearnReportFormatter.table(report.library?.applied(to: report) ?? report))
     for note in report.notes { print("note: \(note)") }
     if let out = args.options["out"] {
         try ProfileStore.save(report.profile, to: URL(fileURLWithPath: (out as NSString).expandingTildeInPath))
         print("wrote \(out)  (use with --profile-file \(out))")
     } else {
         try ProfileStore.savePersonal(report.profile)
+        try ProfileStore.addToPersonalRecording(trials, source: args.positional.joined(separator: ", "))
         print("saved as your personal profile: \(ProfileStore.personalProfileURL.path)  (use with --profile mine)")
     }
 }

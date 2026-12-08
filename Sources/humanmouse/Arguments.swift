@@ -57,6 +57,12 @@ struct Arguments {
         }
     }
 
+    /// Your recorded movements, used with --profile mine.
+    func library() -> MotionLibrary? {
+        guard options["profile-file"] == nil, options["profile"]?.lowercased() == "mine" else { return nil }
+        return ProfileStore.loadPersonalLibrary()
+    }
+
     func profile() throws -> HumanProfile {
         var p = HumanProfile.standard
         if let path = options["profile-file"] {

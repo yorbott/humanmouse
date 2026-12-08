@@ -54,6 +54,8 @@ final class AppModel: ObservableObject {
 
     // State
     @Published private(set) var personal: HumanProfile? = ProfileStore.loadPersonal()
+    /// Your saved movements; profile "mine" builds its movements from them.
+    @Published private(set) var personalLibrary: MotionLibrary? = ProfileStore.loadPersonalLibrary()
     @Published private(set) var isRunning = false
     @Published private(set) var isRecording = false
     @Published private(set) var isAnalysing = false
@@ -113,6 +115,11 @@ final class AppModel: ObservableObject {
         return p
     }
 
+    /// The recorded movements to generate from: only for "Mijn profiel".
+    var effectiveLibrary: MotionLibrary? {
+        choice == .mine ? personalLibrary : nil
+    }
+
     // MARK: Permission
 
     func refreshTrust(prompt: Bool = false) {
@@ -128,7 +135,7 @@ final class AppModel: ObservableObject {
     // MARK: Preview
 
     func regeneratePreview() {
-        let session = MotionSession(profile: effectiveProfile)
+        let session = MotionSession(profile: effectiveProfile, library: effectiveLibrary)
         let origin = AppModel.previewOrigin
         let target = AppModel.previewTarget
         preview = (0..<5).map { _ in
@@ -205,6 +212,7 @@ final class AppModel: ObservableObject {
         stopFlag.value = false
 
         let profile = effectiveProfile
+        let library = effectiveLibrary
         let guardOn = guardEnabled || idle
         let flag = stopFlag
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
@@ -216,7 +224,7 @@ final class AppModel: ObservableObject {
             } else {
                 driver.shouldStop = { flag.value }
             }
-            let session = MotionSession(profile: profile)
+            let session = MotionSession(profile: profile, library: library)
             let progress: (String) -> Void = { text in
                 DispatchQueue.main.async { self?.status = text }
             }
@@ -374,8 +382,17 @@ final class AppModel: ObservableObject {
         do {
             try ProfileStore.savePersonal(report.profile)
             personal = report.profile
+            if !lastTrials.isEmpty {
+                // Keep the movements themselves too (added to earlier ones): "Mijn profiel" is generated from them.
+                try ProfileStore.addToPersonalRecording(lastTrials, source: reportSource)
+                personalLibrary = ProfileStore.loadPersonalLibrary()
+            }
             choice = .mine
-            status = "Opgeslagen als Mijn profiel"
+            if let library = personalLibrary {
+                status = "Opgeslagen als Mijn profiel, met \(library.templates.count) van je eigen bewegingen"
+            } else {
+                status = "Opgeslagen als Mijn profiel (te weinig bewegingen om van na te bootsen; kalibreer voor meer)"
+            }
             regeneratePreview()
         } catch {
             status = "Opslaan mislukt: \(error.localizedDescription)"

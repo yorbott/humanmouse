@@ -7,6 +7,9 @@ struct AnalysisView: View {
 
     private let realColor = Color.accentColor
     private let simColor = Color.orange
+    /// Compare with the movements built from your recordings (what "Mijn profiel" uses),
+    /// or with the parametric model alone.
+    @State private var compareWithModel = false
 
     var body: some View {
         Page {
@@ -16,7 +19,7 @@ struct AnalysisView: View {
             sources
 
             if let report = model.report {
-                results(report)
+                results(shown(report), original: report)
             } else {
                 HStack(spacing: 12) {
                     Image(systemName: "chart.bar").font(.system(size: 28)).foregroundColor(.secondary)
@@ -70,8 +73,17 @@ struct AnalysisView: View {
 
     // MARK: Results
 
+    private func shown(_ report: FitReport) -> FitReport {
+        guard let library = report.library, !compareWithModel else { return report }
+        return library.applied(to: report)
+    }
+
+    private func simulatedName(_ report: FitReport) -> String {
+        report.library != nil && !compareWithModel ? "Nagebootst uit je eigen bewegingen" : "Nagebootst met het geleerde model"
+    }
+
     @ViewBuilder
-    private func results(_ report: FitReport) -> some View {
+    private func results(_ report: FitReport, original: FitReport) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.reportSource).font(.headline)
@@ -94,6 +106,21 @@ struct AnalysisView: View {
                 .foregroundColor(.secondary)
         }
 
+        if original.library != nil {
+            HStack {
+                Text("Vergelijk met")
+                    .foregroundColor(.secondary)
+                Picker("Vergelijk met", selection: $compareWithModel) {
+                    Text("Je eigen bewegingen").tag(false)
+                    Text("Alleen het model").tag(true)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 320)
+                Spacer()
+            }
+        }
+
         GroupBox(label: Label("Jij tegenover nagebootst", systemImage: "person.2")) {
             VStack(spacing: 0) {
                 comparisonRow(label: "", real: "Jij", simulated: "Nagebootst", header: true, index: -1)
@@ -113,7 +140,7 @@ struct AnalysisView: View {
                     .frame(height: 240)
                 HStack(spacing: 16) {
                     LegendItem(color: realColor, text: "Jij")
-                    LegendItem(color: simColor, text: "Nagebootst met het geleerde profiel")
+                    LegendItem(color: simColor, text: simulatedName(report))
                     Spacer()
                     Text("Moeilijkere doelen (ver en klein) kosten meer tijd. De lijnen horen gelijk op te lopen.")
                         .font(.caption)
@@ -138,7 +165,7 @@ struct AnalysisView: View {
                 }
                 HStack(spacing: 16) {
                     LegendItem(color: realColor, text: "Jij")
-                    LegendItem(color: simColor, text: "Nagebootst (zelfde start en doel)")
+                    LegendItem(color: simColor, text: simulatedName(report) + " (zelfde start en doel)")
                 }
             }
             .padding(8)
@@ -198,6 +225,8 @@ struct AnalysisView: View {
             return "Vrije opname: doelen zijn geschat, dus nauwkeurigheid en klikritme zijn niet gemeten. Kalibreren is nauwkeuriger."
         case let .clutching(fraction):
             return String(format: "In %.0f%% van je bewegingen til je je vinger of muis op om opnieuw te vegen. Dat wordt nu nagebootst als losse vegen met stilstand ertussen.", fraction * 100)
+        case let .library(templates):
+            return "Mijn profiel bootst na uit \(templates) van je eigen bewegingen. In de vergelijking wordt elke beweging nagebootst zonder zijn eigen opname, dus het is een eerlijke test."
         case let .parametersAtLimit(names):
             return "Deze instellingen staan tegen de grens van wat het model aankan, dus dit aspect lijkt nog niet helemaal op jou: "
                 + names.map(parameterName).joined(separator: ", ")
