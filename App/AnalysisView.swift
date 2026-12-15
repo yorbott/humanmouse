@@ -182,8 +182,10 @@ struct AnalysisView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(model.isAnalysing)
-                .help("Voegt deze bewegingen toe aan je opgeslagen bewegingen en leert Mijn profiel opnieuw op alles samen")
+                .disabled(model.isAnalysing || model.lastIsSaved)
+                .help(model.lastIsSaved
+                      ? "Dit zijn al je opgeslagen bewegingen: er valt niets toe te voegen"
+                      : "Voegt deze bewegingen toe aan je opgeslagen bewegingen en leert Mijn profiel opnieuw op alles samen")
             }
             .padding(14)
             if let habits = model.lastHabits {
@@ -428,19 +430,14 @@ struct AnalysisView: View {
 struct ComparisonCard: View {
     @EnvironmentObject var model: AppModel
 
-    private var running: Bool {
-        switch model.comparePhase {
-        case .recordingSelf, .waitBeforeBot, .recordingBot, .analysing: return true
-        default: return false
-        }
-    }
+    private var running: Bool { model.compareIsRunning }
 
     var body: some View {
         SettingsSection("Vergelijk mens en bot",
                         footer: "Neemt eerst jou op; daarna herhaalt de bot exact dezelfde bewegingen en draait detect_tells.py op beide. Tijdens de bot-opname: raak de muis niet aan.") {
             SettingRow("Hoe lang jij opneemt", subtitle: "De bot speelt daarna je bewegingen na — zo telt alleen de beweging, niet de taak.") {
                 Stepper(model.compareMinutes < 1 ? "\(Int(model.compareMinutes * 60)) s"
-                        : String(format: "%g min", model.compareMinutes),
+                        : String(format: "%g min", model.compareMinutes).replacingOccurrences(of: ".", with: ","),
                         value: $model.compareMinutes, in: 0.5...10, step: 0.5)
                     .monospacedDigit()
                     .fixedSize()

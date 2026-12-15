@@ -49,6 +49,15 @@ public struct TrialRecording: Codable, Sendable {
 
 public enum RecordingError: Error, CustomStringConvertible {
     case notARecording
+    /// The saved movements exist but could not be read; they were left as they are.
+    case savedUnreadable(path: String, reason: String)
 
-    public var description: String { "not a humanmouse recording (expected format \"\(TrialRecording.formatName)\")" }
+    public var description: String {
+        switch self {
+        case .notARecording:
+            return "not a humanmouse recording (expected format \"\(TrialRecording.formatName)\")"
+        case let .savedUnreadable(path, reason):
+            return "the saved movements in \(path) could not be read (\(reason)); nothing was overwritten"
+        }
+    }
 }

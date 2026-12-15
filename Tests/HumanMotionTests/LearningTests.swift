@@ -198,6 +198,28 @@ final class LearningTests: XCTestCase {
         XCTAssertThrowsError(try TrialRecording.decode(Data("{\"format\":\"other\",\"version\":1,\"created\":\"2026-01-01T00:00:00Z\",\"source\":\"x\",\"trials\":[]}".utf8)))
     }
 
+    func testAddingToSavedMovementsMergesAndNeverOverwritesAnUnreadableFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hm-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("movements.json")
+        func trial(_ x: Double) -> Trial {
+            Trial(samples: [TrajectorySample(t: 0, position: Vec2(x, 0))], start: Vec2(x, 0), target: Vec2(x + 100, 0), width: 24)
+        }
+
+        // A new file, then a second round: merged, without duplicates.
+        try ProfileStore.addToPersonalRecording([trial(1), trial(2)], source: "a", at: url)
+        let merged = try ProfileStore.addToPersonalRecording([trial(2), trial(3)], source: "b", at: url)
+        XCTAssertEqual(merged.trials.count, 3)
+
+        // A damaged file is left exactly as it is.
+        let damaged = Data("{ not json".utf8)
+        try damaged.write(to: url)
+        XCTAssertThrowsError(try ProfileStore.addToPersonalRecording([trial(4)], source: "c", at: url)) { error in
+            guard case RecordingError.savedUnreadable = error else { return XCTFail("unexpected \(error)") }
+        }
+        XCTAssertEqual(try Data(contentsOf: url), damaged)
+    }
+
     func testTimingIncludesFinalCorrectionsButNotReactionTime() throws {
         // A real calibration trial: the resting cursor is reported once, the hand starts
         // 0.3 s later, and the click follows shortly after the last tiny correction.

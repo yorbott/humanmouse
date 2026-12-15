@@ -114,6 +114,18 @@ final class WanderTests: XCTestCase {
         }
     }
 
+    func testMiddleDragStaysAwayFromMenuBarAndDock() {
+        let (planner, log) = run(WanderOptions(middleDrag: true))
+        var drags = 0
+        for item in log {
+            guard case let .middleDrag(to: p, width: _) = item.action else { continue }
+            drags += 1
+            XCTAssertTrue(planner.isSafeToClick(item.cursor), "pressed near menu bar or Dock at \(item.cursor)")
+            XCTAssertTrue(planner.isSafeToClick(p), "released near menu bar or Dock at \(p)")
+        }
+        XCTAssertGreaterThan(drags, 10)
+    }
+
     // MARK: Learned click and scroll habits
 
     func testHabitsAreCountedFromEvents() {

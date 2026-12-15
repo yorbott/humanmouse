@@ -5,6 +5,7 @@ import SwiftUI
 struct HumanMouseApp: App {
     @StateObject private var model: AppModel
     @StateObject private var calibration: CalibrationModel
+    @StateObject private var blindTest = BlindTestModel()
 
     init() {
         let app = AppModel()
@@ -19,6 +20,7 @@ struct HumanMouseApp: App {
             ContentView()
                 .environmentObject(model)
                 .environmentObject(calibration)
+                .environmentObject(blindTest)
                 .environmentObject(model.updater)
                 .frame(minWidth: 900, minHeight: 640)
         }

@@ -282,24 +282,35 @@ public enum ProfileStore {
         personalProfileURL.deletingLastPathComponent().appendingPathComponent("movements.json")
     }
 
-    public static func savePersonalRecording(_ recording: TrialRecording) throws {
-        try FileManager.default.createDirectory(at: personalRecordingURL.deletingLastPathComponent(),
+    public static func savePersonalRecording(_ recording: TrialRecording, to url: URL = personalRecordingURL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
-        try recording.save(to: personalRecordingURL)
+        try recording.save(to: url)
     }
 
     /// Adds movements to the saved ones (skipping any already saved) and keeps the most
     /// recent `limit`. Calibrating a few times therefore builds a richer library.
+    ///
+    /// When a saved file exists but cannot be read (damaged, or written by a newer version),
+    /// this throws `RecordingError.savedUnreadable` and leaves the file untouched, instead
+    /// of overwriting all your saved movements with only the new ones.
     @discardableResult
     public static func addToPersonalRecording(_ trials: [Trial], habits: InputHabits? = nil, source: String,
-                                              limit: Int = 800) throws -> TrialRecording {
-        let saved = try? TrialRecording.load(from: personalRecordingURL)
+                                              limit: Int = 800, at url: URL = personalRecordingURL) throws -> TrialRecording {
+        var saved: TrialRecording?
+        if FileManager.default.fileExists(atPath: url.path) {
+            do {
+                saved = try TrialRecording.load(from: url)
+            } catch {
+                throw RecordingError.savedUnreadable(path: url.path, reason: "\(error)")
+            }
+        }
         var all = saved?.trials ?? []
         for trial in trials where !all.contains(trial) { all.append(trial) }
         if all.count > limit { all.removeFirst(all.count - limit) }
         let merged = InputHabits.merge(saved?.habits, habits)
         let recording = TrialRecording(source: source, trials: all, habits: merged)
-        try savePersonalRecording(recording)
+        try savePersonalRecording(recording, to: url)
         return recording
     }
 

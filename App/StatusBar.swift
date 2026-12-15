@@ -199,7 +199,7 @@ struct MenuBarPanel: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
                 Picker("Na hoeveel minuten", selection: delayBinding) {
-                    ForEach(MenuBarPanel.delays, id: \.self) { minutes in
+                    ForEach(delayChoices, id: \.self) { minutes in
                         Text("\(minutes)").tag(minutes)
                     }
                 }
@@ -215,12 +215,16 @@ struct MenuBarPanel: View {
 
     // MARK: State
 
+    /// The usual choices, plus the current wait when it was set to something else in the
+    /// window (e.g. 3 or 20 min), so the picker always shows the real value.
+    private var delayChoices: [Int] {
+        let current = Int(model.idleMinutes)
+        return MenuBarPanel.delays.contains(current) ? MenuBarPanel.delays : (MenuBarPanel.delays + [current]).sorted()
+    }
+
     private var delayBinding: Binding<Int> {
         Binding(
-            get: {
-                let current = Int(model.idleMinutes)
-                return MenuBarPanel.delays.contains(current) ? current : 2
-            },
+            get: { Int(model.idleMinutes) },
             set: { model.idleMinutes = Double($0) })
     }
 

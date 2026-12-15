@@ -163,8 +163,9 @@ func runLearn(_ args: Arguments) throws {
         try ProfileStore.save(report.profile, to: URL(fileURLWithPath: (out as NSString).expandingTildeInPath))
         print("wrote \(out)  (use with --profile-file \(out))")
     } else {
-        try ProfileStore.savePersonal(report.profile)
+        // Movements first: if the saved ones cannot be read, nothing at all is changed.
         try ProfileStore.addToPersonalRecording(trials, habits: habits, source: args.positional.joined(separator: ", "))
+        try ProfileStore.savePersonal(report.profile)
         print("saved as your personal profile: \(ProfileStore.personalProfileURL.path)  (use with --profile mine)")
     }
 }

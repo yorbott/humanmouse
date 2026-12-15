@@ -38,13 +38,35 @@ final class AppModel: ObservableObject {
     // Navigation
     @Published var section: SidebarSection? = .move
 
-    // Profile settings
-    @Published var choice: ProfileChoice = .standard
-    @Published var speed: Double = 1.0
-    @Published var targetWidth: Double = 24
-    @Published var useCustomRate = false
-    @Published var rate: Double = 125
-    @Published var leftHanded = false
+    // Profile settings, each remembered. Changing one redraws the preview, wherever it was
+    // changed (also from the menu bar panel).
+    @Published var choice = ProfileChoice(rawValue: UserDefaults.standard.string(forKey: "choice") ?? "") ?? .standard {
+        didSet { UserDefaults.standard.set(choice.rawValue, forKey: "choice"); settingChanged(oldValue != choice) }
+    }
+    @Published var speed = AppModel.storedDouble("speed", 1.0) {
+        didSet { UserDefaults.standard.set(speed, forKey: "speed"); settingChanged(oldValue != speed) }
+    }
+    @Published var targetWidth = AppModel.storedDouble("targetWidth", 24) {
+        didSet { UserDefaults.standard.set(targetWidth, forKey: "targetWidth"); settingChanged(oldValue != targetWidth) }
+    }
+    @Published var useCustomRate = UserDefaults.standard.bool(forKey: "useCustomRate") {
+        didSet { UserDefaults.standard.set(useCustomRate, forKey: "useCustomRate"); settingChanged(oldValue != useCustomRate) }
+    }
+    @Published var rate = AppModel.storedDouble("rate", 125) {
+        didSet { UserDefaults.standard.set(rate, forKey: "rate"); settingChanged(oldValue != rate) }
+    }
+    @Published var leftHanded = UserDefaults.standard.bool(forKey: "leftHanded") {
+        didSet { UserDefaults.standard.set(leftHanded, forKey: "leftHanded"); settingChanged(oldValue != leftHanded) }
+    }
+
+    /// A remembered number, or `fallback` when it was never set.
+    private static func storedDouble(_ key: String, _ fallback: Double) -> Double {
+        UserDefaults.standard.object(forKey: key) as? Double ?? fallback
+    }
+
+    private func settingChanged(_ changed: Bool) {
+        if changed { regeneratePreview() }
+    }
     /// Optional behaviours for demo and idle mode, each remembered.
     @Published var stayInArea = UserDefaults.standard.bool(forKey: "stayInArea") {
         didSet { UserDefaults.standard.set(stayInArea, forKey: "stayInArea") }
@@ -141,10 +163,20 @@ final class AppModel: ObservableObject {
     }
 
     // Actions
-    @Published var guardEnabled = true
-    @Published var demoCount = 8
-    @Published var moveX: Double = 800
-    @Published var moveY: Double = 450
+    @Published var guardEnabled = UserDefaults.standard.object(forKey: "guardEnabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(guardEnabled, forKey: "guardEnabled") }
+    }
+    @Published var demoCount = UserDefaults.standard.object(forKey: "demoCount") as? Int ?? 8 {
+        didSet { UserDefaults.standard.set(demoCount, forKey: "demoCount") }
+    }
+    @Published var moveX = AppModel.storedDouble("moveX", 800) {
+        didSet { UserDefaults.standard.set(moveX, forKey: "moveX") }
+    }
+    @Published var moveY = AppModel.storedDouble("moveY", 450) {
+        didSet { UserDefaults.standard.set(moveY, forKey: "moveY") }
+    }
+    /// The 3-second countdown of "Aanwijzen" is running.
+    @Published private(set) var isCapturingPosition = false
 
     // State
     @Published private(set) var personal: HumanProfile? = ProfileStore.loadPersonal()
@@ -165,8 +197,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastTrials: [Trial] = []
     /// Click and scroll counts belonging to the last analysis, if it had any.
     @Published private(set) var lastHabits: InputHabits?
-    /// Whether lastTrials/lastHabits are the saved movements themselves.
-    private var lastIsSaved = false
+    /// Whether lastTrials/lastHabits are the saved movements themselves (saving them again
+    /// would add nothing).
+    @Published private(set) var lastIsSaved = false
     @Published var freeSeconds: Double = 60
 
     // Mens-vs-bot vergelijking (experimenteel)
@@ -182,6 +215,13 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(compareMinutes, forKey: "compareMinutes") }
     }
     @Published private(set) var comparePhase: ComparePhase = .idle
+    /// A comparison is in progress (not idle, finished or failed).
+    var compareIsRunning: Bool {
+        switch comparePhase {
+        case .recordingSelf, .waitBeforeBot, .recordingBot, .analysing: return true
+        case .idle, .done, .failed: return false
+        }
+    }
     @Published private(set) var compareStatus = ""
     @Published private(set) var compareResult: String?
     @Published private(set) var compareFiles: (human: URL, bot: URL)?
@@ -332,6 +372,8 @@ final class AppModel: ObservableObject {
 
     /// Lets the user point at a spot: after 3 seconds the cursor position is taken.
     func capturePosition() {
+        guard !isCapturingPosition else { return }
+        isCapturingPosition = true
         for remaining in stride(from: 3, through: 1, by: -1) {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(3 - remaining)) { [weak self] in
                 self?.status = "Wijs het punt aan met de cursor… \(remaining)"
@@ -343,6 +385,7 @@ final class AppModel: ObservableObject {
             self.moveX = Double(p.x).rounded()
             self.moveY = Double(p.y).rounded()
             self.status = String(format: "Punt vastgelegd: (%.0f, %.0f)", self.moveX, self.moveY)
+            self.isCapturingPosition = false
         }
     }
 
@@ -395,7 +438,7 @@ final class AppModel: ObservableObject {
             } catch DriverError.userTookOver {
                 message = idle ? "Welkom terug: automatisch bewegen gestopt" : "Gestopt: je bewoog zelf de muis"
             } catch {
-                message = "Fout: \(error)"
+                message = "Fout: \(AppModel.describe(error))"
             }
             driver.releaseHeldButton()
             DispatchQueue.main.async {
@@ -439,7 +482,8 @@ final class AppModel: ObservableObject {
     }
 
     private func checkIdle() {
-        guard idleEnabled, !isRunning, !isRecording, !isCalibrating(), comparePhase == .idle else { return }
+        // A finished or failed comparison must not block idle mode: only a running one does.
+        guard idleEnabled, !isRunning, !isRecording, !isCalibrating(), !compareIsRunning else { return }
         // Never behind a locked screen; and, unless asked to keep it awake, not on a resting one.
         guard !ScreenWatch.shared.screenLocked() else { return }
         if !keepAwake && ScreenWatch.shared.screenResting() { return }
@@ -496,8 +540,8 @@ final class AppModel: ObservableObject {
 
     /// ⌃⌥⌘I: automatic movement on or off, with a sound, since the window is often hidden.
     func toggleIdleFromShortcut() {
+        // Turning it off stops automatic movement (updateIdleWatcher), not a demo you started.
         idleEnabled.toggle()
-        if !idleEnabled && isRunning { stop() }
         NSSound(named: idleEnabled ? "Tink" : "Pop")?.play()
         status = idleEnabled ? "Automatisch bewegen staat aan (\(HotKey.display))" : "Automatisch bewegen staat uit (\(HotKey.display))"
     }
@@ -574,7 +618,7 @@ final class AppModel: ObservableObject {
         let events = recorder.inputEvents
         analyse(source: "Vrije opname (\(seconds) s)") {
             let trials = MovementSegmenter.trials(from: samples)
-            return (trials, InputHabits.learn(events: events, movements: trials.count))
+            return (trials, InputHabits.learn(events: events, movements: trials.count), [])
         }
     }
 
@@ -697,35 +741,23 @@ final class AppModel: ObservableObject {
         let total = trials.count
 
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            // Lock the mouse: moving the physical mouse or trackpad no longer moves the
-            // cursor, so you cannot disturb the bot. The bot still drives the cursor through
-            // posted events. Always re-enabled afterwards — even on error — so the mouse is
-            // never left stuck; a key press (below) is the way out.
-            _ = CGAssociateMouseAndMouseCursorPosition(0)
-            defer { _ = CGAssociateMouseAndMouseCursorPosition(1) }
-
+            // Any key pressed from here on means: stop and give me the mouse.
             let loopStart = Date()
-            let driver = MacMouseDriver()
-            // The mouse is locked, so the "did the user grab the mouse" guard is both
-            // unnecessary and wrong (it would fire on the bot's own movement). Off instead,
-            // with a keyboard escape hatch.
-            driver.guardEnabled = false
-            // The mouse is locked, so place the cursor explicitly (a posted event alone may
-            // not move it while disassociated).
-            driver.forceWarp = true
-            driver.shouldStop = {
+            let stopRequested = {
                 flag.value || Date() >= deadline || ScreenWatch.shared.screenLocked()
-                    // Any key pressed after the bot started means: stop and give me the mouse.
                     || UserActivity.secondsSinceKeyboard() < Date().timeIntervalSince(loopStart)
             }
+
             // Fit to your recorded movements so the bot's speed-profile shape, timing, aim and
             // curve match yours; keep the stable motor program from the base profile. If there
             // are too few trials to fit, fall back to matching just the report timing by hand
             // (median sample gap → sample interval, its spread → jitter), which keeps position
             // and time consistent and removes the plain Hz / too-even-clock difference.
+            // This takes a while, so it runs BEFORE the mouse is locked: you keep your mouse
+            // while the bot is being prepared.
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.comparePhase == .recordingBot else { return }
-                self.compareStatus = "Opname 2 van 2 — profiel afstemmen op je bewegingen…"
+                self.compareStatus = "Opname 2 van 2 — profiel afstemmen op je bewegingen… (je muis is nog vrij)"
             }
             var profile = fitBase
             if let report = try? ProfileFitter.fit(trials, base: fitBase) {
@@ -743,6 +775,25 @@ final class AppModel: ObservableObject {
                     profile.pollingJitter = min(variance.squareRoot(), medianDt * 0.8)
                 }
             }
+
+            // Lock the mouse: moving the physical mouse or trackpad no longer moves the
+            // cursor, so you cannot disturb the bot. The bot still drives the cursor through
+            // posted events. Always re-enabled afterwards — even on error — so the mouse is
+            // never left stuck; a key press (below) is the way out. Not locked at all when
+            // the comparison was stopped while the profile was being fitted.
+            let stoppedBeforeStart = stopRequested()
+            if !stoppedBeforeStart { _ = CGAssociateMouseAndMouseCursorPosition(0) }
+            defer { if !stoppedBeforeStart { _ = CGAssociateMouseAndMouseCursorPosition(1) } }
+
+            let driver = MacMouseDriver()
+            // The mouse is locked, so the "did the user grab the mouse" guard is both
+            // unnecessary and wrong (it would fire on the bot's own movement). Off instead,
+            // with a keyboard escape hatch.
+            driver.guardEnabled = false
+            // The mouse is locked, so place the cursor explicitly (a posted event alone may
+            // not move it while disassociated).
+            driver.forceWarp = true
+            driver.shouldStop = stopRequested
             let session = MotionSession(profile: profile, library: library)
             if varies { session.enableSlowVariation(drift) }
             session.moveTempoSD = moveSpread
@@ -859,7 +910,7 @@ final class AppModel: ObservableObject {
     }
 
     private static func compareFileURL(_ kind: String) -> URL {
-        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmm"
+        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
         return compareDirectory().appendingPathComponent("\(f.string(from: Date()))-\(kind).json")
     }
 
@@ -889,33 +940,43 @@ final class AppModel: ObservableObject {
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 
-        /// Analyses one or more files together: recordings exported from the app (.json) and
-    /// CSVs from `humanmouse record`.
+    /// Analyses one or more files together: recordings exported from the app (.json) and
+    /// CSVs from `humanmouse record`. Files that cannot be read are named in the status.
     func importFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         let source = urls.count == 1 ? "Bestand \(urls[0].lastPathComponent)" : "\(urls.count) bestanden samen"
         analyse(source: source) {
             var trials: [Trial] = []
             var habits: InputHabits?
+            var unreadable: [String] = []
             for url in urls {
                 if url.pathExtension.lowercased() == "json" {
-                    let recording = try? TrialRecording.load(from: url)
-                    trials += recording?.trials ?? []
-                    habits = InputHabits.merge(habits, recording?.habits)
+                    guard let recording = try? TrialRecording.load(from: url) else {
+                        unreadable.append(url.lastPathComponent)
+                        continue
+                    }
+                    trials += recording.trials
+                    habits = InputHabits.merge(habits, recording.habits)
                 } else {
-                    let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-                    trials += MovementSegmenter.trials(from: TrajectoryCSV.decode(text))
+                    let samples = (try? String(contentsOf: url, encoding: .utf8)).map(TrajectoryCSV.decode) ?? []
+                    guard !samples.isEmpty else {
+                        unreadable.append(url.lastPathComponent)
+                        continue
+                    }
+                    trials += MovementSegmenter.trials(from: samples)
                 }
             }
-            return (trials, habits)
+            return (trials, habits, unreadable)
         }
     }
 
-    private func analyse(source: String, trials makeTrials: @escaping () -> ([Trial], InputHabits?)) {
+    /// Runs `makeTrials` and the fit in the background. `makeTrials` also returns the names
+    /// of files it could not read, so the status can say so instead of only "too few".
+    private func analyse(source: String, trials makeTrials: @escaping () -> ([Trial], InputHabits?, [String])) {
         isAnalysing = true
         status = "Analyseren…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let (trials, habits) = makeTrials()
+            let (trials, habits, unreadable) = makeTrials()
             let result = Result { () -> FitReport in
                 var report = try ProfileFitter.fit(trials)
                 habits?.apply(to: &report.profile)
@@ -924,17 +985,42 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isAnalysing = false
+                let skipped = unreadable.isEmpty ? ""
+                    : " Niet te lezen (geen HumanMouse-opname of CSV met t,x,y): \(unreadable.joined(separator: ", "))."
                 switch result {
                 case .success(let report):
                     self.setReport(report, source: source, trials: trials, habits: habits)
+                    self.status += skipped
                 case .failure(let error):
-                    if case let FitError.notEnoughData(usable, needed) = error {
-                        self.status = "Te weinig bruikbare bewegingen (\(usable), minimaal \(needed)). Neem langer op en beweeg tussen verschillende punten."
+                    if !unreadable.isEmpty && trials.isEmpty {
+                        self.status = "Analyse niet gelukt." + skipped
                     } else {
-                        self.status = "Analyse mislukt: \(error)"
+                        self.status = "Analyse mislukt: \(AppModel.describe(error))" + skipped
                     }
                 }
             }
+        }
+    }
+
+    /// An error in Dutch, for the status line and the calibration screen.
+    static func describe(_ error: Error) -> String {
+        switch error {
+        case let FitError.notEnoughData(usable, needed):
+            return "te weinig bruikbare bewegingen (\(usable), minimaal \(needed)). Neem langer op en beweeg tussen verschillende punten."
+        case DriverError.notTrusted:
+            return "HumanMouse heeft geen toestemming. Zet het aan onder Toegankelijkheid."
+        case DriverError.userTookOver:
+            return "je bewoog zelf de muis."
+        case DriverError.cancelled:
+            return "gestopt."
+        case DriverError.eventCreationFailed:
+            return "macOS kon de muisgebeurtenis niet aanmaken."
+        case RecordingError.notARecording:
+            return "dit is geen HumanMouse-opname."
+        case let RecordingError.savedUnreadable(path, _):
+            return "je opgeslagen bewegingen (\((path as NSString).lastPathComponent)) konden niet gelezen worden. Er is niets overschreven; maak een kopie van dat bestand of kies Begin opnieuw…"
+        default:
+            return error.localizedDescription
         }
     }
 
@@ -982,7 +1068,7 @@ final class AppModel: ObservableObject {
                     self.status = "Opgeslagen. Mijn profiel is opnieuw geleerd op al je \(all.count) opgeslagen bewegingen."
                     self.regeneratePreview()
                 case let .failure(error):
-                    self.status = "Opslaan mislukt: \(error.localizedDescription)"
+                    self.status = "Opslaan mislukt: \(AppModel.describe(error))"
                 }
             }
         }

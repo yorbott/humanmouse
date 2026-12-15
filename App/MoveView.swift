@@ -24,15 +24,10 @@ struct MoveView: View {
                 .disabled(!model.trusted && !model.isRunning)
             }
         }
+        // The model redraws the preview itself when a setting changes (also from the menu bar).
         .onAppear {
             if model.preview.isEmpty { model.regeneratePreview() }
         }
-        .onChange(of: model.choice) { _ in model.regeneratePreview() }
-        .onChange(of: model.speed) { _ in model.regeneratePreview() }
-        .onChange(of: model.targetWidth) { _ in model.regeneratePreview() }
-        .onChange(of: model.rate) { _ in model.regeneratePreview() }
-        .onChange(of: model.useCustomRate) { _ in model.regeneratePreview() }
-        .onChange(of: model.leftHanded) { _ in model.regeneratePreview() }
     }
 
     // MARK: Preview and demo
@@ -112,7 +107,7 @@ struct MoveView: View {
             RowDivider()
             ToggleRow("Linkshandig",
                       subtitle: model.choice == .mine ? "Komt uit je eigen profiel." : "Spiegelt de natuurlijke boog van de beweging.",
-                      isOn: $model.leftHanded)
+                      isOn: leftHandedBinding)
                 .disabled(model.choice == .mine)
             RowDivider()
             ToggleRow("Eigen meetfrequentie", subtitle: "Hoe vaak de nagebootste muis zijn positie doorgeeft.",
@@ -122,6 +117,13 @@ struct MoveView: View {
                 SliderRow(title: "Frequentie", value: $model.rate, range: 60...1000, format: "%.0f Hz")
             }
         }
+    }
+
+    /// With Mijn profiel the hand comes from your profile: show that, not the setting.
+    private var leftHandedBinding: Binding<Bool> {
+        Binding(
+            get: { model.choice == .mine ? (model.personal?.handedness ?? 1) < 0 : model.leftHanded },
+            set: { model.leftHanded = $0 })
     }
 
     // MARK: Randomness
@@ -248,6 +250,7 @@ struct MoveView: View {
                     Button(action: { model.capturePosition() }) {
                         Image(systemName: "scope")
                     }
+                    .disabled(model.isCapturingPosition)
                     .help("Aanwijzen: na 3 seconden wordt de positie van de cursor overgenomen")
                 }
             }

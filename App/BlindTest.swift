@@ -27,6 +27,8 @@ final class BlindTestModel: ObservableObject {
 
     private var trials: [Trial] = []
     private var usable: [Int] = []
+    /// Movements not shown yet in this test, so no movement comes back in a later round.
+    private var remaining: [Int] = []
     private var library: MotionLibrary?
     private var profile = HumanProfile.standard
 
@@ -35,12 +37,13 @@ final class BlindTestModel: ObservableObject {
         trials = saved.count >= MotionLibrary.minimumTemplates ? saved : app.lastTrials
         let library = MotionLibrary(trials: trials)
         guard library.isUsable else {
-            message = "Nog te weinig bewegingen. Kalibreer eerst en klik op Opslaan als Mijn profiel."
+            message = "Nog te weinig bewegingen. Kalibreer eerst en klik daarna in Analyse op Bewaar in Mijn profiel."
             round = nil
             return
         }
         self.library = library
         usable = library.templates.map { $0.source }
+        remaining = usable.shuffled()
         profile = app.personal ?? .standard
         message = nil
         number = 0
@@ -56,7 +59,9 @@ final class BlindTestModel: ObservableObject {
             round = nil
             return
         }
-        guard let index = usable.randomElement(), var library = library else { return }
+        // Drawn without putting back; only with fewer movements than rounds does one repeat.
+        if remaining.isEmpty { remaining = usable.shuffled() }
+        guard let index = remaining.popLast(), var library = library else { return }
         let real = trials[index]
         library.excludedSource = index
         let session = MotionSession(profile: profile, library: library)
@@ -116,7 +121,8 @@ final class BlindTestModel: ObservableObject {
 
 struct BlindTestView: View {
     @EnvironmentObject var model: AppModel
-    @StateObject private var test = BlindTestModel()
+    /// Lives in the app, not in this page, so a test in progress survives a visit to another section.
+    @EnvironmentObject var test: BlindTestModel
     @State private var slowMotion = false
 
     var body: some View {
