@@ -31,6 +31,7 @@ public final class MotionSession {
     public let seed: UInt64
     private var rng: HumanRNG
     private var noise: MotorNoise
+    private let program: MotorProgram
 
     public init(profile: HumanProfile = .standard, seed: UInt64? = nil, library: MotionLibrary? = nil) {
         let s = seed ?? UInt64.random(in: 0...UInt64.max)
@@ -40,6 +41,9 @@ public final class MotionSession {
         var r = HumanRNG(seed: s)
         self.noise = MotorNoise(profile: profile, rng: &r)
         self.rng = r
+        // Derived from the session seed so each session is a different "person", but stable
+        // within the session: repeated aims in the same direction share their shape.
+        self.program = MotorProgram(seed: s ^ 0x5DEE_CE66_D1B2_A5A5, consistency: profile.motorConsistency)
     }
 
     /// Plans a movement from the actual cursor position to `target`.
@@ -51,7 +55,8 @@ public final class MotionSession {
             to: target,
             targetWidth: targetWidth,
             profile: profile,
-            rng: &rng)
+            rng: &rng,
+            program: program)
     }
 
     /// Samples a plan at the mouse's report rate and adds neuromotor noise.

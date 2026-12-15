@@ -55,6 +55,11 @@ public struct HumanProfile: Sendable, Codable, Equatable {
     /// Time-warp exponent of the velocity profile. < 1 puts peak speed before
     /// the midpoint, giving the long deceleration tail of aimed movements.
     public var velocitySkew: ClosedRange<Double> = 0.80...0.95
+    /// Fraction of a movement's shape variance that is carried by a stable, per-direction
+    /// "motor program" shared across the session, instead of being redrawn every movement.
+    /// 0 = fully independent per movement (as the model was); higher makes repeated moves
+    /// toward the same relative target trace a more consistent path, like a real hand.
+    public var motorConsistency: Double = 0
 
     // MARK: Pointer device
 
@@ -148,6 +153,7 @@ public struct HumanProfile: Sendable, Codable, Equatable {
         try read(.curvatureBias, &curvatureBias)
         try read(.handedness, &handedness)
         try read(.velocitySkew, &velocitySkew)
+        try read(.motorConsistency, &motorConsistency)
         try read(.accelerationExponent, &accelerationExponent)
         try read(.strokeReach, &strokeReach)
         try read(.strokeReachSigma, &strokeReachSigma)

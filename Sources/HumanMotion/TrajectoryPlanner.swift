@@ -139,7 +139,8 @@ public enum TrajectoryPlanner {
         to target: Vec2,
         targetWidth: Double,
         profile p: HumanProfile,
-        rng: inout HumanRNG
+        rng: inout HumanRNG,
+        program: MotorProgram = .neutral
     ) -> MovementPlan {
         let width = max(targetWidth, 1)
         let tolerance = max(0.75, width * p.targetTolerance)
@@ -168,7 +169,7 @@ public enum TrajectoryPlanner {
                     start: t,
                     duration: duration,
                     displacement: displacement,
-                    curvature: strokeCurvature(displacement, primary: true, profile: p, rng: &rng),
+                    curvature: strokeCurvature(displacement, primary: true, profile: p, rng: &rng, program: program),
                     skew: rng.uniform(p.velocitySkew),
                     acceleration: p.accelerationExponent))
                 let pause = min(1.0, rng.logNormal(median: p.clutchPauseMedian, sigma: p.clutchPauseSigma))
@@ -192,20 +193,28 @@ public enum TrajectoryPlanner {
             let side = dir.perpendicular
 
             // Where this stroke will actually end up (signal-dependent endpoint noise).
+            // The scatter is split into a stable, per-direction part (shared across the
+            // session, keyed by the aim direction and the stroke index) and a residual that
+            // is fresh each movement, so repeated aims land in a repeatable pattern.
+            let aimAngle = dir.angle
             let along: Double
             let across: Double
             if isLast {
                 // Final fine adjustment: slow and accurate.
                 let sd = min(0.4, tolerance * 0.3)
-                along = rng.gaussian(sd: sd)
-                across = rng.gaussian(sd: sd)
+                along = program.stableOffset(channel: MotorProgram.alongChannel, angle: aimAngle, index: index, sd: sd)
+                    + rng.gaussian(sd: sd * program.residualScale)
+                across = program.stableOffset(channel: MotorProgram.acrossChannel, angle: aimAngle, index: index, sd: sd)
+                    + rng.gaussian(sd: sd * program.residualScale)
             } else {
                 let gain = isPrimary ? 1.0 : p.correctionErrorGain
-                along = rng.gaussian(
-                    mean: p.aimBiasAlong * d,
-                    sd: max(p.minAimErrorSD, p.aimErrorAlong * gain * d))
-                across = rng.gaussian(
-                    sd: max(p.minAimErrorSD * 0.7, p.aimErrorAcross * gain * d))
+                let sdAlong = max(p.minAimErrorSD, p.aimErrorAlong * gain * d)
+                let sdAcross = max(p.minAimErrorSD * 0.7, p.aimErrorAcross * gain * d)
+                along = p.aimBiasAlong * d
+                    + program.stableOffset(channel: MotorProgram.alongChannel, angle: aimAngle, index: index, sd: sdAlong)
+                    + rng.gaussian(sd: sdAlong * program.residualScale)
+                across = program.stableOffset(channel: MotorProgram.acrossChannel, angle: aimAngle, index: index, sd: sdAcross)
+                    + rng.gaussian(sd: sdAcross * program.residualScale)
             }
             let aim = target + dir * along + side * across
             let displacement = aim - current
@@ -222,7 +231,7 @@ public enum TrajectoryPlanner {
                 start: t,
                 duration: duration,
                 displacement: displacement,
-                curvature: strokeCurvature(displacement, primary: isPrimary, profile: p, rng: &rng),
+                curvature: strokeCurvature(displacement, primary: isPrimary, profile: p, rng: &rng, program: program),
                 skew: rng.uniform(p.velocitySkew),
                 acceleration: p.accelerationExponent))
 
@@ -235,8 +244,11 @@ public enum TrajectoryPlanner {
                             submovements: submovements, pauses: pauses)
     }
 
-    private static func strokeCurvature(_ displacement: Vec2, primary: Bool, profile p: HumanProfile, rng: inout HumanRNG) -> Double {
-        var curvature = rng.gaussian(sd: p.curvatureSD * (primary ? 1 : 1.6))
+    private static func strokeCurvature(_ displacement: Vec2, primary: Bool, profile p: HumanProfile, rng: inout HumanRNG, program: MotorProgram) -> Double {
+        // Random bulge, split into a stable per-direction component and fresh residual noise.
+        let sd = p.curvatureSD * (primary ? 1 : 1.6)
+        var curvature = program.stableOffset(channel: MotorProgram.curvatureChannel, angle: displacement.angle, index: 0, sd: sd)
+            + rng.gaussian(sd: sd * program.residualScale)
         if primary {
             // Rotation about the wrist/elbow (below the cursor) bows horizontal
             // strokes upward; handedness tilts diagonal strokes to one side.

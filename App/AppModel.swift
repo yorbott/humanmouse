@@ -678,6 +678,10 @@ final class AppModel: ObservableObject {
         // going on forever; the real length follows your own moves.
         let trials = compareHumanTrials
         var profile = effectiveProfile
+        // Give the bot a stable "motor program" for this run, so its repeated aims trace a
+        // consistent path the way a real hand does, instead of scattering far more than you do
+        // (the self-similarity tell). Scoped to the comparison while we tune the amount.
+        profile.motorConsistency = 0.7
         // Match the bot's report timing to your real mouse, at generation (so position and
         // time stay consistent — no fake velocity): the median gap between your recorded
         // samples becomes the bot's sample interval, and their spread becomes its jitter. A
