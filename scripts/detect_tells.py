@@ -248,7 +248,8 @@ def repeatability(labeled, bins=48):
             continue
         for i in range(len(group)):
             best = min(curve_dist(group[i], group[j]) for j in range(len(group)) if j != i)
-            dists.append(best)
+            if math.isfinite(best):
+                dists.append(best)
     return st.median(dists) if dists else None
 
 
@@ -357,8 +358,11 @@ def main():
         if pth or ptb:
             print(f"\n{'over de hele set':24} {'mens':>12} {'bot':>12}")
             print("-" * 52)
+            def cell(d, k):
+                v = d.get(k)
+                return f"{v:12.3f}" if v is not None and math.isfinite(v) else f"{'—':>12}"
             for k in sorted(set(pth) | set(ptb)):
-                print(f"{k:24} {pth.get(k, float('nan')):12.3f} {ptb.get(k, float('nan')):12.3f}")
+                print(f"{k:24} {cell(pth, k)} {cell(ptb, k)}")
         return
 
     if not args.files:

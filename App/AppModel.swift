@@ -672,17 +672,27 @@ final class AppModel: ObservableObject {
         updateActivity()
         stopFlag.value = false
 
-        let profile = effectiveProfile
-        let library = effectiveLibrary
-        let varies = slowVariation
-        let drift = variationSettings
-        let moveSpread = moveTempoSpread
-        let flag = stopFlag
         // The bot repeats the movements you just made (same displacement and target size
         // for each), so the two recordings only differ in the motion itself — not in how far
         // or to what size of target you happened to move. A safety cap keeps a stuck run from
         // going on forever; the real length follows your own moves.
         let trials = compareHumanTrials
+        var profile = effectiveProfile
+        // Match the bot's report rate to your real mouse: the median gap between your recorded
+        // samples becomes the bot's sample interval, so a plain Hz difference (not the motion)
+        // cannot separate the two.
+        let humanDts = trials.flatMap { trial in
+            zip(trial.samples, trial.samples.dropFirst()).map { $0.1.t - $0.0.t }
+        }.filter { $0 > 0 }.sorted()
+        if !humanDts.isEmpty {
+            let medianDt = humanDts[humanDts.count / 2]
+            if medianDt > 0 { profile.pollingRate = min(1000, max(30, 1 / medianDt)) }
+        }
+        let library = effectiveLibrary
+        let varies = slowVariation
+        let drift = variationSettings
+        let moveSpread = moveTempoSpread
+        let flag = stopFlag
         let deadline = Date().addingTimeInterval(max(120, seconds * 4 + 30))
         let total = trials.count
 
@@ -722,16 +732,19 @@ final class AppModel: ObservableObject {
                         guard let self = self, self.comparePhase == .recordingBot else { return }
                         self.compareStatus = "Opname 2 van 2 — de bot herhaalt je bewegingen (\(i + 1)/\(total)). Muis vergrendeld; Esc om te stoppen."
                     }
-                    // Same displacement vector and target size as your move, started from
-                    // wherever the bot's cursor is now (clamped to the screen if it runs off).
-                    let to = driver.cursor + (trial.target - trial.start)
-                    try driver.play(session.move(from: driver.cursor, to: to, targetWidth: trial.width))
-                    done = i + 1
-                    // A still pause, posting nothing, so the recording has a real time gap
-                    // there. That gap is what splits the capture back into one trial per move
+                    // Reproduce your exact screen positions. Put the cursor where this move
+                    // started (a silent warp, not recorded), pause so the recording has a real
+                    // time gap there, then play the move to the exact point you reached. Using
+                    // your real coordinates — not an offset from wherever the bot happens to be
+                    // — means the bot never drifts into a screen edge and clips the movement.
+                    _ = CGWarpMouseCursorPosition(CGPoint(x: trial.start.x, y: trial.start.y))
+                    driver.syncCursor()
+                    // The still pause is what splits the capture back into one trial per move
                     // (MovementSegmenter cuts on silence), and it mirrors the pauses between
                     // your own movements.
                     Thread.sleep(forTimeInterval: session.uniform(0.3...0.6))
+                    try driver.play(session.move(from: trial.start, to: trial.target, targetWidth: trial.width))
+                    done = i + 1
                 }
             } catch DriverError.cancelled {
                 if done < total { interrupted = "gestopt" }

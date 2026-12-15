@@ -60,7 +60,9 @@ public struct HumanProfile: Sendable, Codable, Equatable {
 
     /// Pointer-acceleration exponent γ: cursor speed ∝ hand speed^γ. macOS accelerates
     /// both mice and trackpads, which sharpens the speed peak and lengthens the slow tails.
-    public var accelerationExponent: Double = 1.25
+    /// Kept modest: a higher value makes the speed peak too sharp (peak/mean well above a
+    /// real hand's), which is itself a tell.
+    public var accelerationExponent: Double = 1.15
     /// Distance (pt) one stroke of the finger/hand can cover before it must be lifted and
     /// put back (clutching, typical for trackpads). 0 = never lift.
     public var strokeReach: Double = 0
