@@ -65,13 +65,6 @@ public final class MacMouseDriver {
     /// disassociated (locked): a posted event alone may not move the cursor then, so this
     /// guarantees it is placed. Harmless otherwise — the warp target equals the posted point.
     public var forceWarp = false
-    /// SD (seconds) of extra timing jitter added to each posted sample. Real mice do not
-    /// report on a perfectly even clock and the OS delivers moves with noticeable jitter, so
-    /// posting a little early or late makes the gaps between events irregular like a real
-    /// device instead of metronomic. 0 = off.
-    public var timingJitter = 0.003
-    /// Random source for the timing jitter (not security-sensitive).
-    private var jitterRNG = SystemRandomNumberGenerator()
     /// Polled before every event; return true to stop playback (throws DriverError.cancelled).
     public var shouldStop: (() -> Bool)? = nil
 
@@ -170,20 +163,10 @@ public final class MacMouseDriver {
         return c
     }
 
-    /// Zero-mean timing jitter with SD `timingJitter` (bell-shaped, bounded to ±3·SD).
-    private func scheduleJitter() -> Double {
-        guard timingJitter > 0 else { return 0 }
-        // Sum of three uniforms on [-1, 1] ≈ a bell curve with SD 1 (separate statements, so
-        // there is no overlapping access to the generator).
-        var u = 0.0
-        for _ in 0..<3 { u += Double.random(in: -1...1, using: &jitterRNG) }
-        return u * timingJitter
-    }
-
     public func play(_ samples: [TrajectorySample]) throws {
         let start = DispatchTime.now().uptimeNanoseconds
         for sample in samples {
-            sleep(until: start + UInt64(max(0, sample.t + scheduleJitter()) * 1e9))
+            sleep(until: start + UInt64(max(0, sample.t) * 1e9))
             if let stop = shouldStop, stop() { throw DriverError.cancelled }
             // Checked on every sample, also while the cursor rests, so a returning user
             // is noticed during pauses too.

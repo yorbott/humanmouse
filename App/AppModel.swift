@@ -678,15 +678,19 @@ final class AppModel: ObservableObject {
         // going on forever; the real length follows your own moves.
         let trials = compareHumanTrials
         var profile = effectiveProfile
-        // Match the bot's report rate to your real mouse: the median gap between your recorded
-        // samples becomes the bot's sample interval, so a plain Hz difference (not the motion)
-        // cannot separate the two.
+        // Match the bot's report timing to your real mouse, at generation (so position and
+        // time stay consistent — no fake velocity): the median gap between your recorded
+        // samples becomes the bot's sample interval, and their spread becomes its jitter. A
+        // plain Hz difference, and the too-even clock, then no longer separate the two.
         let humanDts = trials.flatMap { trial in
             zip(trial.samples, trial.samples.dropFirst()).map { $0.1.t - $0.0.t }
         }.filter { $0 > 0 }.sorted()
         if !humanDts.isEmpty {
             let medianDt = humanDts[humanDts.count / 2]
             if medianDt > 0 { profile.pollingRate = min(1000, max(30, 1 / medianDt)) }
+            let mean = humanDts.reduce(0, +) / Double(humanDts.count)
+            let variance = humanDts.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(humanDts.count)
+            profile.pollingJitter = min(variance.squareRoot(), medianDt * 0.8)
         }
         let library = effectiveLibrary
         let varies = slowVariation
