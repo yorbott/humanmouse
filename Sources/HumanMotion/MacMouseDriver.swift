@@ -138,6 +138,27 @@ public final class MacMouseDriver {
 
     public var cursor: Vec2 { Vec2(Double(lastPosted.x), Double(lastPosted.y)) }
 
+    // MARK: Capturing what is posted (for the mens-vs-bot comparison)
+
+    private var capturing = false
+    private var captureStart: UInt64 = 0
+    private var captured: [TrajectorySample] = []
+
+    /// Starts logging every posted cursor position with a continuous clock, so the bot's
+    /// own movement can be saved exactly as any observer would see it (pixel-snapped).
+    public func startCapture() {
+        capturing = true
+        captureStart = DispatchTime.now().uptimeNanoseconds
+        captured = []
+    }
+
+    public func finishCapture() -> [TrajectorySample] {
+        capturing = false
+        let c = captured
+        captured = []
+        return c
+    }
+
     public func play(_ samples: [TrajectorySample]) throws {
         let start = DispatchTime.now().uptimeNanoseconds
         for sample in samples {
@@ -149,6 +170,10 @@ public final class MacMouseDriver {
             let p = snap(sample.position)
             if p == lastPosted { continue }
             try postMove(to: p)
+            if capturing {
+                let t = Double(DispatchTime.now().uptimeNanoseconds - captureStart) / 1e9
+                captured.append(TrajectorySample(t: t, position: Vec2(Double(p.x), Double(p.y))))
+            }
         }
     }
 

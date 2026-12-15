@@ -16,6 +16,9 @@ struct AnalysisView: View {
 
     var body: some View {
         Page("Analyse", subtitle: "Hoe jij beweegt, en hoe goed dat wordt nagebootst") {
+            if model.compareEnabled {
+                ComparisonCard()
+            }
             if model.isRecording {
                 recordingBanner
             }
@@ -418,5 +421,120 @@ struct AnalysisView: View {
         if panel.runModal() == .OK, let url = panel.url {
             model.exportProfile(to: url)
         }
+    }
+}
+
+/// Experimental: record yourself, then the bot, then run detect_tells.py on both.
+struct ComparisonCard: View {
+    @EnvironmentObject var model: AppModel
+
+    private var running: Bool {
+        switch model.comparePhase {
+        case .recordingSelf, .waitBeforeBot, .recordingBot, .analysing: return true
+        default: return false
+        }
+    }
+
+    var body: some View {
+        SettingsSection("Vergelijk mens en bot",
+                        footer: "Neemt eerst jou op, dan de bot, en draait detect_tells.py op beide. Tijdens de bot-opname: raak de muis niet aan.") {
+            SettingRow("Duur per opname", subtitle: "Zelfde tijd voor jou en voor de bot.") {
+                Stepper(model.compareMinutes < 1 ? "\\(Int(model.compareMinutes * 60)) s"
+                        : String(format: "%g min", model.compareMinutes),
+                        value: $model.compareMinutes, in: 0.5...10, step: 0.5)
+                    .monospacedDigit()
+                    .fixedSize()
+                    .disabled(running)
+            }
+            RowDivider()
+            statusRow
+            if let result = model.compareResult, model.comparePhase == .done {
+                RowDivider()
+                resultRow(result)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusRow: some View {
+        HStack(spacing: 12) {
+            phaseIcon
+            VStack(alignment: .leading, spacing: 2) {
+                Text(phaseTitle).font(.callout.weight(.medium))
+                if !model.compareStatus.isEmpty {
+                    Text(model.compareStatus)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            if running {
+                if model.comparePhase != .analysing {
+                    Button("Stop") { model.cancelComparison() }
+                }
+            } else {
+                Button(model.comparePhase == .done ? "Opnieuw" : "Start vergelijking") { model.startComparison() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isRunning || model.isRecording)
+            }
+        }
+        .padding(Design.rowPadding)
+    }
+
+    private var phaseIcon: some View {
+        Group {
+            switch model.comparePhase {
+            case .recordingSelf: Image(systemName: "hand.draw.fill").foregroundColor(.accentColor)
+            case .waitBeforeBot: Image(systemName: "hourglass").foregroundColor(.orange)
+            case .recordingBot: Image(systemName: "cursorarrow.motionlines").foregroundColor(.indigo)
+            case .analysing: ProgressView().controlSize(.small)
+            case .done: Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+            case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+            case .idle: Image(systemName: "sparkle.magnifyingglass").foregroundColor(.secondary)
+            }
+        }
+        .font(.title3)
+        .frame(width: 24)
+    }
+
+    private var phaseTitle: String {
+        switch model.comparePhase {
+        case .idle: return "Klaar om te vergelijken"
+        case .recordingSelf: return "Opname 1 van 2: jij"
+        case .waitBeforeBot: return "Zo meteen beweegt de bot"
+        case .recordingBot: return "Opname 2 van 2: de bot"
+        case .analysing: return "Analyseren"
+        case .done: return "Uitslag"
+        case let .failed(why): return why
+        }
+    }
+
+    private func resultRow(_ result: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView([.horizontal, .vertical]) {
+                Text(result)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize()
+                    .padding(10)
+            }
+            .frame(maxWidth: .infinity, minHeight: 200, maxHeight: 360, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+            if let files = model.compareFiles {
+                HStack(spacing: 10) {
+                    Button("Toon opnames in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([files.human, files.bot])
+                    }
+                    Text("Deze twee .json-bestanden zijn je mens- en bot-set.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                }
+            }
+        }
+        .padding(Design.rowPadding)
     }
 }

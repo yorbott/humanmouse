@@ -169,6 +169,24 @@ final class AppModel: ObservableObject {
     private var lastIsSaved = false
     @Published var freeSeconds: Double = 60
 
+    // Mens-vs-bot vergelijking (experimenteel)
+    enum ComparePhase: Equatable {
+        case idle, recordingSelf, waitBeforeBot, recordingBot, analysing, done, failed(String)
+    }
+    @Published var compareEnabled = UserDefaults.standard.bool(forKey: "compareEnabled") {
+        didSet { UserDefaults.standard.set(compareEnabled, forKey: "compareEnabled") }
+    }
+    @Published var compareMinutes: Double = {
+        let v = UserDefaults.standard.double(forKey: "compareMinutes"); return v > 0 ? v : 1
+    }() {
+        didSet { UserDefaults.standard.set(compareMinutes, forKey: "compareMinutes") }
+    }
+    @Published private(set) var comparePhase: ComparePhase = .idle
+    @Published private(set) var compareStatus = ""
+    @Published private(set) var compareResult: String?
+    @Published private(set) var compareFiles: (human: URL, bot: URL)?
+    private var compareHumanURL: URL?
+
     // Idle mode
     @Published var idleEnabled = UserDefaults.standard.bool(forKey: "idleEnabled") {
         didSet {
@@ -211,6 +229,7 @@ final class AppModel: ObservableObject {
     }
     private var freeRecorder: MouseRecorder?
     private var freeStarted = Date()
+    private var compareRecorder: MouseRecorder?
 
     static let previewOrigin = Vec2(0, 0)
     static let previewTarget = Vec2(900, 320)
@@ -412,7 +431,7 @@ final class AppModel: ObservableObject {
     }
 
     private func checkIdle() {
-        guard idleEnabled, !isRunning, !isRecording, !isCalibrating() else { return }
+        guard idleEnabled, !isRunning, !isRecording, !isCalibrating(), comparePhase == .idle else { return }
         // Never behind a locked screen; and, unless asked to keep it awake, not on a resting one.
         guard !ScreenWatch.shared.screenLocked() else { return }
         if !keepAwake && ScreenWatch.shared.screenResting() { return }
@@ -551,7 +570,234 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Analyses one or more files together: recordings exported from the app (.json) and
+    // MARK: Mens-vs-bot vergelijking
+
+    /// Streamlined benchmark: record yourself for a while, then let the bot move for the
+    /// same time, then run scripts/detect_tells.py on both and show the result.
+    func startComparison() {
+        switch comparePhase {
+        case .idle, .done, .failed: break
+        default: return  // already running
+        }
+        guard !isRunning, !isRecording, !isCalibrating() else {
+            compareStatus = "Stop eerst wat er nu loopt."
+            return
+        }
+        refreshTrust(prompt: true)
+        guard trusted else {
+            comparePhase = .failed("Geen toestemming: de bot mag de muis pas bewegen als je HumanMouse aanzet onder Toegankelijkheid.")
+            return
+        }
+        compareResult = nil
+        compareFiles = nil
+        compareHumanURL = nil
+        let seconds = max(10, compareMinutes * 60)
+
+        // Phase 1: record the user.
+        comparePhase = .recordingSelf
+        let recorder = MouseRecorder(recordsInput: true)
+        recorder.begin()
+        compareRecorder = recorder
+        countdown(seconds, phase: .recordingSelf,
+                  label: { "Opname 1 van 2 — beweeg zelf zoals altijd. Nog \($0) s." }) { [weak self] in
+            self?.finishSelfPhase(seconds: seconds)
+        }
+    }
+
+    func cancelComparison() {
+        compareRecorder?.stop()
+        compareRecorder = nil
+        if isRunning { stopFlag.value = true }
+        comparePhase = .idle
+        compareStatus = "Vergelijking afgebroken."
+    }
+
+    private func finishSelfPhase(seconds: Double) {
+        guard comparePhase == .recordingSelf, let recorder = compareRecorder else { return }
+        recorder.stop()
+        compareRecorder = nil
+        let samples = recorder.samples
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let trials = MovementSegmenter.trials(from: samples)
+            let url = AppModel.compareFileURL("mens")
+            try? TrialRecording(source: "Jij (\(Int(seconds)) s)", trials: trials).save(to: url)
+            DispatchQueue.main.async {
+                guard let self = self, self.comparePhase == .recordingSelf else { return }
+                self.compareHumanURL = url
+                if trials.count < 5 {
+                    self.comparePhase = .failed("Te weinig eigen bewegingen opgenomen (\(trials.count)). Beweeg de hele tijd door en probeer het opnieuw.")
+                    return
+                }
+                self.startBotPhase(seconds: seconds)
+            }
+        }
+    }
+
+    /// A short pause so you can take your hand off the mouse before the bot takes over.
+    private func startBotPhase(seconds: Double) {
+        comparePhase = .waitBeforeBot
+        countdown(3, phase: .waitBeforeBot,
+                  label: { "Laat de muis los — de bot begint over \($0) s. Raak de muis niet aan." }) { [weak self] in
+            self?.runBotPhase(seconds: seconds)
+        }
+    }
+
+    private func runBotPhase(seconds: Double) {
+        guard comparePhase == .waitBeforeBot else { return }
+        comparePhase = .recordingBot
+        isRunning = true
+        idleActive = true
+        updateActivity()
+        stopFlag.value = false
+
+        let profile = effectiveProfile
+        let library = effectiveLibrary
+        let varies = slowVariation
+        let drift = variationSettings
+        let moveSpread = moveTempoSpread
+        let options = wanderOptions
+        let widths = wanderWidths
+        let flag = stopFlag
+        let deadline = Date().addingTimeInterval(seconds)
+
+        countdown(seconds, phase: .recordingBot,
+                  label: { "Opname 2 van 2 — de bot beweegt. Raak de muis niet aan. Nog \($0) s." }) { }
+
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            let driver = MacMouseDriver()
+            driver.guardEnabled = true
+            driver.shouldStop = { [weak driver] in
+                flag.value || (driver?.userIsBack() ?? false) || Date() >= deadline
+                    || ScreenWatch.shared.screenLocked()
+            }
+            let session = MotionSession(profile: profile, library: library)
+            if varies { session.enableSlowVariation(drift) }
+            session.moveTempoSD = moveSpread
+            driver.startCapture()
+            var interrupted: String?
+            do {
+                try IdleWander.run(driver: driver, session: session, options: options, style: .idle, widthRange: widths)
+            } catch DriverError.userTookOver {
+                interrupted = "je bewoog zelf de muis"
+            } catch DriverError.cancelled {
+                if Date() < deadline.addingTimeInterval(-0.5) { interrupted = "onderbroken (muis aangeraakt of scherm vergrendeld)" }
+            } catch {
+                interrupted = "\(error)"
+            }
+            let samples = driver.finishCapture()
+            driver.releaseHeldButton()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isRunning = false
+                self.idleActive = false
+                self.updateActivity()
+                self.finishBotPhase(samples: samples, seconds: seconds, interrupted: interrupted)
+            }
+        }
+    }
+
+    private func finishBotPhase(samples: [TrajectorySample], seconds: Double, interrupted: String?) {
+        guard comparePhase == .recordingBot else { return }
+        guard let human = compareHumanURL else { comparePhase = .idle; return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let trials = MovementSegmenter.trials(from: samples)
+            let bot = AppModel.compareFileURL("bot")
+            try? TrialRecording(source: "HumanMouse (\(Int(seconds)) s)", trials: trials).save(to: bot)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if trials.count < 5 {
+                    let why = interrupted.map { ": \($0)" } ?? ""
+                    self.comparePhase = .failed("Te weinig botbewegingen opgenomen (\(trials.count))\(why).")
+                    return
+                }
+                self.runComparisonAnalysis(human: human, bot: bot)
+            }
+        }
+    }
+
+    private func runComparisonAnalysis(human: URL, bot: URL) {
+        comparePhase = .analysing
+        compareStatus = "Analyseren met detect_tells.py…"
+        compareFiles = (human, bot)
+        guard let script = AppModel.detectScriptURL() else {
+            compareResult = "detect_tells.py niet gevonden. De opnames staan hier:\n\(human.path)\n\(bot.path)\n\n"
+                + "Draai de analyse zelf vanuit de humanmouse-map:\npython3 scripts/detect_tells.py --human \"\(human.path)\" --bot \"\(bot.path)\""
+            comparePhase = .done
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let cmd = "python3 \(AppModel.shellQuote(script.path)) --human \(AppModel.shellQuote(human.path)) --bot \(AppModel.shellQuote(bot.path))"
+            let (code, out) = AppModel.loginShell(cmd)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let notFound = code == 127 || out.lowercased().contains("command not found") || out.contains("No such file")
+                if code == 0, !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.compareResult = out
+                } else if notFound {
+                    self.compareResult = "python3 is niet gevonden op dit systeem, dus de analyse kon niet draaien.\n"
+                        + "De opnames zijn bewaard:\n\(human.path)\n\(bot.path)"
+                } else {
+                    self.compareResult = out.isEmpty ? "De analyse gaf geen uitvoer." : out
+                }
+                self.comparePhase = .done
+                self.compareStatus = "Vergelijking klaar."
+            }
+        }
+    }
+
+    // MARK: Comparison helpers
+
+    private func countdown(_ seconds: Double, phase: ComparePhase, label: @escaping (Int) -> String,
+                           onFinish: @escaping () -> Void) {
+        let start = Date()
+        func tick() {
+            guard self.comparePhase == phase else { return }  // cancelled or moved on
+            let remaining = Int((seconds - Date().timeIntervalSince(start)).rounded(.up))
+            if remaining <= 0 { onFinish(); return }
+            self.compareStatus = label(remaining)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { tick() }
+        }
+        tick()
+    }
+
+    static func compareDirectory() -> URL {
+        let dir = ProfileStore.personalRecordingURL.deletingLastPathComponent().appendingPathComponent("vergelijking")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static func compareFileURL(_ kind: String) -> URL {
+        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmm"
+        return compareDirectory().appendingPathComponent("\(f.string(from: Date()))-\(kind).json")
+    }
+
+    /// The analysis script: bundled in the app, or in the source checkout it was built from.
+    static func detectScriptURL() -> URL? {
+        if let u = Bundle.main.url(forResource: "detect_tells", withExtension: "py") { return u }
+        if let dir = Bundle.main.infoDictionary?["HMSourceDirectory"] as? String {
+            let u = URL(fileURLWithPath: dir).appendingPathComponent("scripts/detect_tells.py")
+            if FileManager.default.fileExists(atPath: u.path) { return u }
+        }
+        return nil
+    }
+
+    private static func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+    /// Runs a command in a login shell, so python3 is found on PATH as in Terminal.
+    private static func loginShell(_ command: String) -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-lc", command]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return (-1, error.localizedDescription) }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+        /// Analyses one or more files together: recordings exported from the app (.json) and
     /// CSVs from `humanmouse record`.
     func importFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }

@@ -68,6 +68,13 @@ struct SettingsView: View {
 
             updatesSection
 
+            SettingsSection("Experimenteel",
+                            footer: "Vergelijkt je eigen muis met de bot: neemt eerst jou op, dan de bot, en draait het analysescript detect_tells.py op beide. De bot beweegt dan echt de muis en er wordt python3 aangeroepen.") {
+                ToggleRow("Vergelijk mens en bot",
+                          subtitle: "Zet een knop ‘Vergelijken’ aan op het Analyse-scherm.",
+                          isOn: $model.compareEnabled)
+            }
+
             SettingsSection("Toestemming") {
                 SettingRow("Toegankelijkheid",
                            subtitle: model.trusted ? "HumanMouse mag de muis bewegen." : "Nodig om de muis te mogen bewegen.") {

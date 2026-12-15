@@ -120,6 +120,10 @@ make install-app
 
 Dit bouwt de app, zet hem in */Programma's* (Applications) en opent hem. Daarna vind je HumanMouse in Launchpad en via Spotlight (⌘ spatie). Om hem in het Dock te houden: klik met de rechtermuisknop op het icoon in het Dock › *Opties* › *Bewaar in Dock*. Updates via de app werken die kopie ook bij.
 
+### Vergelijk mens en bot (experimenteel)
+
+Zet dit aan in *HumanMouse › Instellingen… › Experimenteel*. Op het Analyse-scherm komt dan een knop *Vergelijken*: hij neemt eerst jou een ingestelde tijd op (standaard 1 minuut), daarna de bot even lang (raak de muis dan niet aan), en draait vervolgens `scripts/detect_tells.py` op beide. De uitslag — welke kenmerken mens en bot scheiden — zie je meteen in de app. De twee opnames worden bewaard in *~/Library/Application Support/humanmouse/vergelijking/*, zodat je ze ook los kunt analyseren. Vereist `python3` op je Mac.
+
 ### Bijwerken vanuit de app
 
 Na één keer `make app` weet de app uit welke map hij gebouwd is. Hij kijkt dan zelf af en toe of er een nieuwe versie is. Is die er, dan verschijnt *Update beschikbaar* in de zijbalk en in het menubalkpaneel. *Werk bij en herstart* doet `git pull` en `make app` in die map en start de nieuwe versie. Handmatig controleren kan via *HumanMouse › Zoek naar updates…*. Zonder app kan het ook met `make update`.

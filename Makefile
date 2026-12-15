@@ -53,6 +53,7 @@ app:
 	cp App/Info.plist $(APP)/Contents/Info.plist
 	$(STAMP_PLIST)
 	cp App/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
+	cp scripts/detect_tells.py $(APP)/Contents/Resources/detect_tells.py
 	codesign --force --sign "$(SIGN_ID)" $(APP)
 	@$(REFRESH_ICON)
 	@echo "signed with: $(SIGN_ID)"
@@ -83,6 +84,7 @@ app-universal:
 	cp App/Info.plist $(APP)/Contents/Info.plist
 	$(STAMP_PLIST)
 	cp App/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
+	cp scripts/detect_tells.py $(APP)/Contents/Resources/detect_tells.py
 	codesign --force --sign "$(SIGN_ID)" $(APP)
 	@$(REFRESH_ICON)
 	@echo "signed with: $(SIGN_ID)"
