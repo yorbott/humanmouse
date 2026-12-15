@@ -250,6 +250,11 @@ final class AppModel: ObservableObject {
         p.speedFactor *= speed
         if useCustomRate { p.pollingRate = rate }
         if choice != .mine { p.handedness = leftHanded ? -1 : 1 }
+        // Stable per-session motor program for all generated motion: repeated aims in the same
+        // direction trace a consistent path, as a real hand does, instead of scattering far
+        // more than a person (the self-similarity tell). The presets and the fitter keep their
+        // own defaults, so this is the app's choice, applied here at the single point of use.
+        if p.motorConsistency == 0 { p.motorConsistency = 0.7 }
         return p
     }
 
@@ -677,25 +682,12 @@ final class AppModel: ObservableObject {
         // or to what size of target you happened to move. A safety cap keeps a stuck run from
         // going on forever; the real length follows your own moves.
         let trials = compareHumanTrials
-        var profile = effectiveProfile
-        // Give the bot a stable "motor program" for this run, so its repeated aims trace a
-        // consistent path the way a real hand does, instead of scattering far more than you do
-        // (the self-similarity tell). Scoped to the comparison while we tune the amount.
-        profile.motorConsistency = 0.7
-        // Match the bot's report timing to your real mouse, at generation (so position and
-        // time stay consistent — no fake velocity): the median gap between your recorded
-        // samples becomes the bot's sample interval, and their spread becomes its jitter. A
-        // plain Hz difference, and the too-even clock, then no longer separate the two.
-        let humanDts = trials.flatMap { trial in
-            zip(trial.samples, trial.samples.dropFirst()).map { $0.1.t - $0.0.t }
-        }.filter { $0 > 0 }.sorted()
-        if !humanDts.isEmpty {
-            let medianDt = humanDts[humanDts.count / 2]
-            if medianDt > 0 { profile.pollingRate = min(1000, max(30, 1 / medianDt)) }
-            let mean = humanDts.reduce(0, +) / Double(humanDts.count)
-            let variance = humanDts.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(humanDts.count)
-            profile.pollingJitter = min(variance.squareRoot(), medianDt * 0.8)
-        }
+        // Fit the bot to the movements you just recorded — the speed-profile shape (where the
+        // speed peaks and how peaked it is), the report timing, the aim error and the curve —
+        // so it imitates you instead of a generic preset. effectiveProfile already carries the
+        // stable motor program; the fit keeps it. The fit itself runs on the background queue
+        // below (it is not instant), with a plain timing match as fallback for short recordings.
+        let fitBase = effectiveProfile
         let library = effectiveLibrary
         let varies = slowVariation
         let drift = variationSettings
@@ -725,6 +717,31 @@ final class AppModel: ObservableObject {
                 flag.value || Date() >= deadline || ScreenWatch.shared.screenLocked()
                     // Any key pressed after the bot started means: stop and give me the mouse.
                     || UserActivity.secondsSinceKeyboard() < Date().timeIntervalSince(loopStart)
+            }
+            // Fit to your recorded movements so the bot's speed-profile shape, timing, aim and
+            // curve match yours; keep the stable motor program from the base profile. If there
+            // are too few trials to fit, fall back to matching just the report timing by hand
+            // (median sample gap → sample interval, its spread → jitter), which keeps position
+            // and time consistent and removes the plain Hz / too-even-clock difference.
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.comparePhase == .recordingBot else { return }
+                self.compareStatus = "Opname 2 van 2 — profiel afstemmen op je bewegingen…"
+            }
+            var profile = fitBase
+            if let report = try? ProfileFitter.fit(trials, base: fitBase) {
+                profile = report.profile
+                profile.motorConsistency = fitBase.motorConsistency
+            } else {
+                let humanDts = trials.flatMap { trial in
+                    zip(trial.samples, trial.samples.dropFirst()).map { $0.1.t - $0.0.t }
+                }.filter { $0 > 0 }.sorted()
+                if !humanDts.isEmpty {
+                    let medianDt = humanDts[humanDts.count / 2]
+                    if medianDt > 0 { profile.pollingRate = min(1000, max(30, 1 / medianDt)) }
+                    let mean = humanDts.reduce(0, +) / Double(humanDts.count)
+                    let variance = humanDts.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(humanDts.count)
+                    profile.pollingJitter = min(variance.squareRoot(), medianDt * 0.8)
+                }
             }
             let session = MotionSession(profile: profile, library: library)
             if varies { session.enableSlowVariation(drift) }
