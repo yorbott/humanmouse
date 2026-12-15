@@ -23,6 +23,24 @@ enum ProfileChoice: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which preview request is the newest, shared with the preview queue.
+final class PreviewTicket {
+    private let lock = NSLock()
+    private var latest = 0
+
+    /// A new request; earlier ones are now outdated.
+    func next() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        latest += 1
+        return latest
+    }
+
+    func isLatest(_ ticket: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return ticket == latest
+    }
+}
+
 /// Thread-safe stop flag shared with the playback thread.
 final class StopFlag {
     private let lock = NSLock()
@@ -180,11 +198,13 @@ final class AppModel: ObservableObject {
 
     // State
     @Published private(set) var personal: HumanProfile? = ProfileStore.loadPersonal()
-    /// Your saved movements; profile "mine" builds its movements from them.
-    @Published private(set) var personalLibrary: MotionLibrary? = ProfileStore.loadPersonalLibrary()
+    /// Your saved movements, read once (in the background at launch) and kept here, so
+    /// calibration and Echt of nep do not read the file again each time.
+    @Published private(set) var savedTrials: [Trial] = []
+    /// The library built from them; profile "mine" builds its movements from it.
+    @Published private(set) var personalLibrary: MotionLibrary?
     /// How many movements are saved for Mijn profiel.
-    @Published private(set) var savedMovementCount: Int =
-        (try? TrialRecording.load(from: ProfileStore.personalRecordingURL))?.trials.count ?? 0
+    var savedMovementCount: Int { savedTrials.count }
     @Published private(set) var isRunning = false
     @Published private(set) var isRecording = false
     @Published private(set) var isAnalysing = false
@@ -267,6 +287,7 @@ final class AppModel: ObservableObject {
             ScreenWatch.shared.screensaverRunning = false
         }
         updateIdleWatcher()
+        loadSavedMovements()
         // Keep the login item pointing at this copy of the app, wherever it is now.
         if startAtLogin { try? LoginItem.write() }
     }
@@ -315,19 +336,55 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Saved movements
+
+    /// Reads movements.json once, off the main thread (it can be several MB), and builds
+    /// the library from it.
+    private func loadSavedMovements() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let trials = (try? TrialRecording.load(from: ProfileStore.personalRecordingURL))?.trials ?? []
+            let library = MotionLibrary(trials: trials)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.savedTrials = trials
+                self.personalLibrary = library.isUsable ? library : nil
+                if self.choice == .mine { self.regeneratePreview() }
+            }
+        }
+    }
+
     // MARK: Preview
 
+    private let previewQueue = DispatchQueue(label: "humanmouse.preview", qos: .userInitiated)
+    private let latestPreview = PreviewTicket()
+
+    /// Draws five example movements in the background. Dragging a slider asks for many
+    /// previews a second: the queue runs one at a time and skips any request that a newer
+    /// one has already replaced, so the window never stutters and the last setting wins.
     func regeneratePreview() {
-        let session = MotionSession(profile: effectiveProfile, library: effectiveLibrary)
-        session.moveTempoSD = moveTempoSpread
-        let origin = AppModel.previewOrigin
-        let target = AppModel.previewTarget
+        let ticket = latestPreview.next()
+        let profile = effectiveProfile
+        let library = effectiveLibrary
+        let spread = moveTempoSpread
         let varies = slowVariation
         let drift = variationSettings
-        preview = (0..<5).map { _ in
-            // Each line at its own moment of the slow drift, so the sliders show their effect.
-            if varies { session.enableSlowVariation(drift) }
-            return [TrajectorySample(t: 0, position: origin)] + session.move(from: origin, to: target, targetWidth: targetWidth)
+        let width = targetWidth
+        let ticketBox = latestPreview
+        previewQueue.async { [weak self] in
+            guard ticketBox.isLatest(ticket) else { return }
+            let session = MotionSession(profile: profile, library: library)
+            session.moveTempoSD = spread
+            let origin = AppModel.previewOrigin
+            let target = AppModel.previewTarget
+            let lines = (0..<5).map { _ -> [TrajectorySample] in
+                // Each line at its own moment of the slow drift, so the sliders show their effect.
+                if varies { session.enableSlowVariation(drift) }
+                return [TrajectorySample(t: 0, position: origin)] + session.move(from: origin, to: target, targetWidth: width)
+            }
+            DispatchQueue.main.async {
+                guard ticketBox.isLatest(ticket) else { return }
+                self?.preview = lines
+            }
         }
     }
 
@@ -1052,7 +1109,7 @@ final class AppModel: ObservableObject {
                 try ProfileStore.savePersonal(report.profile)
                 return (report, recording)
             }
-            let library = ProfileStore.loadPersonalLibrary()
+            let library = (try? result.get()).map { MotionLibrary(trials: $0.1.trials) }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isAnalysing = false
@@ -1060,8 +1117,8 @@ final class AppModel: ObservableObject {
                 case let .success((report, recording)):
                     let all = recording.trials
                     self.personal = report.profile
-                    self.personalLibrary = library
-                    self.savedMovementCount = all.count
+                    self.personalLibrary = library?.isUsable == true ? library : nil
+                    self.savedTrials = all
                     self.setReport(report, source: "Mijn profiel: \(all.count) opgeslagen bewegingen samen", trials: all,
                                    habits: recording.habits, saved: true)
                     self.choice = .mine
@@ -1080,7 +1137,7 @@ final class AppModel: ObservableObject {
         try? FileManager.default.removeItem(at: ProfileStore.personalProfileURL)
         personal = nil
         personalLibrary = nil
-        savedMovementCount = 0
+        savedTrials = []
         if choice == .mine { choice = .standard }
         status = "Mijn profiel en de opgeslagen bewegingen zijn gewist"
         regeneratePreview()

@@ -25,7 +25,10 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
 
     let driver = MacMouseDriver()
     driver.guardEnabled = !args.flags.contains("no-guard")
-    let width = try args.double("width") ?? 24
+    let width = try args.double("width", in: 1...400) ?? 24
+    // Demo and idle vary the target size; with --width they vary around it, as in the app.
+    let wanderWidths: ClosedRange<Double>? = args.options["width"] == nil ? nil
+        : max(6, width / 1.8)...max(max(6, width / 1.8) + 1, min(400, width * 1.8))
     defer { driver.releaseHeldButton() }
     // Long-running commands drift in tempo and precision, like a person; --steady turns it off.
     if (command == "demo" || command == "idle") && !args.flags.contains("steady") {
@@ -64,12 +67,13 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
 
     case "demo":
         let count = try args.int("count") ?? 10
+        guard count >= 1 else { throw CLIError("--count must be at least 1") }
         print("demo: \(count) steps over all displays (seed \(session.seed)). Grab the mouse or press Ctrl-C to stop.")
         try IdleWander.run(driver: driver, session: session, options: wanderOptions(args), style: .demo,
-                           widthRange: 14...120, steps: max(count, 1)) { i in print("  step \(i)") }
+                           widthRange: wanderWidths ?? 14...120, steps: count) { i in print("  step \(i)") }
 
     case "idle":
-        let after = try args.double("after") ?? 120
+        let after = try args.double("after", in: 1...86_400) ?? 120
         let options = wanderOptions(args)
         print("idle mode: starts after \(Int(after)) s without mouse or keyboard input" + (options.clicks ? "" : ", never clicks") + ",")
         print("stops as soon as you use the mouse or keyboard. Ctrl-C to quit.")
@@ -87,7 +91,8 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
                     || (!keepAwake && ScreenWatch.shared.screenResting()) || deadline.map { Date() >= $0 } ?? false
             }
             do {
-                try IdleWander.run(driver: driver, session: session, options: options, style: .idle)
+                try IdleWander.run(driver: driver, session: session, options: options, style: .idle,
+                                   widthRange: wanderWidths ?? 16...80)
             } catch DriverError.userTookOver {
                 print("welcome back: stopped, waiting for inactivity again")
             } catch DriverError.cancelled {
@@ -126,7 +131,7 @@ private func click(_ button: CGMouseButton, driver: MacMouseDriver, session: Mot
 
 /// Polls the real cursor at ~1 kHz and stores every change, for comparison with generated motion.
 private func runRecord(_ args: Arguments) throws {
-    let seconds = try args.double("seconds") ?? 10
+    let seconds = try args.double("seconds", in: 1...3600) ?? 10
     print(String(format: "recording for %.0f s — move your mouse...", seconds))
     var samples: [TrajectorySample] = []
     let start = DispatchTime.now().uptimeNanoseconds

@@ -12,6 +12,7 @@ USAGE
                                       move to (X, Y) and click
   humanmouse drag X1 Y1 X2 Y2         move to (X1, Y1), press, drag to (X2, Y2), release
   humanmouse demo [--count N]         move between random points on all displays
+                                      (target sizes vary around --width, if given)
   humanmouse idle [--after SECONDS]   move now and then after SECONDS without input (default 120);
                                       stops when you use the mouse or keyboard
       demo/idle behaviour (all off by default):
@@ -60,6 +61,7 @@ var commandArgs = args
 commandArgs.positional.removeFirst()
 
 do {
+    try commandArgs.validate()
     let profile = try commandArgs.profile()
     let session = MotionSession(profile: profile, seed: try commandArgs.seed(), library: commandArgs.library())
 
@@ -94,7 +96,7 @@ func runSimulate(_ args: Arguments, session: MotionSession) throws {
     let n = try args.numbers(4, usage: "humanmouse simulate X0 Y0 X1 Y1 [--runs N] [--svg out.svg] [--csv out.csv]")
     let origin = Vec2(n[0], n[1])
     let target = Vec2(n[2], n[3])
-    let width = try args.double("width") ?? 24
+    let width = try args.double("width", in: 1...400) ?? 24
     let runs = try max(1, min(args.int("runs") ?? 5, 50))
 
     print("seed \(session.seed)")
@@ -134,7 +136,7 @@ func runLearn(_ args: Arguments) throws {
     guard !args.positional.isEmpty else {
         throw CLIError("usage: humanmouse learn file.csv [more.csv ...] [--width W] [--out profile.json]")
     }
-    let width = try args.double("width") ?? 24
+    let width = try args.double("width", in: 1...400) ?? 24
     var trials: [Trial] = []
     var habits: InputHabits?
     for path in args.positional {
@@ -164,8 +166,21 @@ func runLearn(_ args: Arguments) throws {
         print("wrote \(out)  (use with --profile-file \(out))")
     } else {
         // Movements first: if the saved ones cannot be read, nothing at all is changed.
-        try ProfileStore.addToPersonalRecording(trials, habits: habits, source: args.positional.joined(separator: ", "))
-        try ProfileStore.savePersonal(report.profile)
+        let recording = try ProfileStore.addToPersonalRecording(trials, habits: habits,
+                                                                source: args.positional.joined(separator: ", "))
+        var profile = report.profile
+        if recording.trials.count > trials.count {
+            // Like the app: learn again on all saved movements together, so the profile
+            // matches the library that "mine" generates its movements from.
+            print("learning again on all \(recording.trials.count) saved movements...")
+            if var all = try? ProfileFitter.fit(recording.trials) {
+                recording.habits?.apply(to: &all.profile)
+                profile = all.profile
+            } else {
+                print("note: could not learn on all saved movements; using these files only")
+            }
+        }
+        try ProfileStore.savePersonal(profile)
         print("saved as your personal profile: \(ProfileStore.personalProfileURL.path)  (use with --profile mine)")
     }
 }

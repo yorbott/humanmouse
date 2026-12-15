@@ -53,8 +53,7 @@ final class CalibrationModel: ObservableObject {
 
     /// Reloads the coverage of the saved movements (for the overview).
     func refreshCoverage() {
-        let saved = (try? TrialRecording.load(from: ProfileStore.personalRecordingURL))?.trials ?? []
-        coverage = LibraryCoverage(trials: saved)
+        coverage = LibraryCoverage(trials: app?.savedTrials ?? [])
     }
 
     func start() {

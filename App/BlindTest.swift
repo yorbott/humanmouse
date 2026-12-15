@@ -21,6 +21,16 @@ final class BlindTestModel: ObservableObject {
     @Published private(set) var finished = false
     @Published private(set) var message: String?
     @Published private(set) var playStart = Date()
+    /// The replay is still drawing. Afterwards the animation stops, instead of redrawing
+    /// both panels 60 times a second for nothing.
+    @Published private(set) var isPlaying = false
+    /// Play at half speed; changing it starts the replay again.
+    @Published var slowMotion = false {
+        didSet { if round != nil { replay() } }
+    }
+    /// Seconds of waiting before the movements start, in replay time.
+    static let lead = 0.3
+    private var stopPlaying: DispatchWorkItem?
     /// Right or wrong per answered round, for the progress dots.
     @Published private(set) var answers: [Bool] = []
     let total = 10
@@ -33,7 +43,7 @@ final class BlindTestModel: ObservableObject {
     private var profile = HumanProfile.standard
 
     func start(app: AppModel) {
-        let saved = (try? TrialRecording.load(from: ProfileStore.personalRecordingURL))?.trials ?? []
+        let saved = app.savedTrials
         trials = saved.count >= MotionLibrary.minimumTemplates ? saved : app.lastTrials
         let library = MotionLibrary(trials: trials)
         guard library.isUsable else {
@@ -57,6 +67,7 @@ final class BlindTestModel: ObservableObject {
         guard number < total else {
             finished = true
             round = nil
+            replay()
             return
         }
         // Drawn without putting back; only with fewer movements than rounds does one repeat.
@@ -86,7 +97,21 @@ final class BlindTestModel: ObservableObject {
 
     func replay() {
         playStart = Date()
+        stopPlaying?.cancel()
+        guard let r = round else {
+            isPlaying = false
+            return
+        }
+        isPlaying = true
+        let length = max(r.a.last?.t ?? 0, r.b.last?.t ?? 0) + BlindTestModel.lead
+        let wall = length / playbackRate + 0.1
+        let item = DispatchWorkItem { [weak self] in self?.isPlaying = false }
+        stopPlaying = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + wall, execute: item)
     }
+
+    /// Replay time per second of real time.
+    var playbackRate: Double { slowMotion ? 0.5 : 1 }
 
     /// The movement itself, on the same footing for both: from the moment the cursor starts
     /// moving (the waiting before it would give the real one away) to the last report.
@@ -123,7 +148,6 @@ struct BlindTestView: View {
     @EnvironmentObject var model: AppModel
     /// Lives in the app, not in this page, so a test in progress survives a visit to another section.
     @EnvironmentObject var test: BlindTestModel
-    @State private var slowMotion = false
 
     var body: some View {
         Page("Echt of nep", subtitle: "Zie jij welke beweging echt is?") {
@@ -149,7 +173,7 @@ struct BlindTestView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Toggle(isOn: $slowMotion) {
+                Toggle(isOn: $test.slowMotion) {
                     Label("Vertraagd", systemImage: "tortoise")
                 }
                 .toggleStyle(.button)
@@ -259,10 +283,13 @@ struct BlindTestView: View {
                 }
                 Spacer()
             }
-            TimelineView(.animation) { context in
-                let elapsed = context.date.timeIntervalSince(test.playStart) * (slowMotion ? 0.5 : 1)
+            // Animates only while replaying; afterwards the whole movement stays drawn.
+            TimelineView(.animation(minimumInterval: nil, paused: !test.isPlaying)) { context in
+                let elapsed = test.isPlaying
+                    ? context.date.timeIntervalSince(test.playStart) * test.playbackRate - BlindTestModel.lead
+                    : Double.infinity
                 ReplayPlot(samples: samples, target: round.target, width: round.width, bounds: bounds,
-                           time: elapsed - 0.3)
+                           time: elapsed)
             }
             .frame(height: 300)
         }
