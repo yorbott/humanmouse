@@ -471,7 +471,10 @@ struct ComparisonCard: View {
             }
             Spacer(minLength: 8)
             if running {
-                if model.comparePhase != .analysing {
+                if model.comparePhase == .recordingBot {
+                    // Mouse is locked during the bot phase, so the button can't be clicked.
+                    Text("Esc = stop").font(.caption).foregroundColor(.secondary)
+                } else if model.comparePhase != .analysing {
                     Button("Stop") { model.cancelComparison() }
                 }
             } else {

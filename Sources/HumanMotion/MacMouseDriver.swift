@@ -61,6 +61,10 @@ public final class MacMouseDriver {
     /// When this driver last clicked or scrolled itself, to tell its own clicks from the user's.
     private var lastOwnButtonOrScroll: UInt64 = 0
     public var guardEnabled = true
+    /// When set, the cursor is also warped to each posted point. Used while the mouse is
+    /// disassociated (locked): a posted event alone may not move the cursor then, so this
+    /// guarantees it is placed. Harmless otherwise — the warp target equals the posted point.
+    public var forceWarp = false
     /// Polled before every event; return true to stop playback (throws DriverError.cancelled).
     public var shouldStop: (() -> Bool)? = nil
 
@@ -293,6 +297,10 @@ public final class MacMouseDriver {
         event.setIntegerValueField(.mouseEventDeltaX, value: Int64(ix))
         event.setIntegerValueField(.mouseEventDeltaY, value: Int64(iy))
         event.post(tap: .cghidEventTap)
+        // While the mouse is locked (disassociated), a posted event may not move the cursor,
+        // so place it explicitly. Same target as the event, so it is a no-op when posting
+        // already moved it.
+        if forceWarp { _ = CGWarpMouseCursorPosition(p) }
         lastPosted = p
     }
 

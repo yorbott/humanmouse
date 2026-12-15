@@ -611,6 +611,8 @@ final class AppModel: ObservableObject {
         compareRecorder?.stop()
         compareRecorder = nil
         if isRunning { stopFlag.value = true }
+        // Make sure the mouse is never left locked, whatever phase we cancel from.
+        _ = CGAssociateMouseAndMouseCursorPosition(1)
         comparePhase = .idle
         compareStatus = "Vergelijking afgebroken."
     }
@@ -637,11 +639,27 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// A short pause so you can take your hand off the mouse before the bot takes over.
+    /// Explains what happens next, then a short pause so you can take your hand off the mouse
+    /// before the bot takes over and the mouse is locked.
     private func startBotPhase(seconds: Double) {
         comparePhase = .waitBeforeBot
+        let alert = NSAlert()
+        alert.messageText = "De botmuis gaat zo bewegen"
+        alert.informativeText = """
+            Haal je hand van de muis en het trackpad. Zodra je op ‘Begin’ klikt, telt de app 3 seconden af en neemt de bot de muis over.
+
+            Tijdens de opname is de muis vergrendeld, zodat je de bot niet per ongeluk kunt storen. Druk op Esc (of een andere toets) om te stoppen.
+            """
+        alert.addButton(withTitle: "Begin")
+        alert.addButton(withTitle: "Annuleer")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            cancelComparison()
+            return
+        }
+        guard comparePhase == .waitBeforeBot else { return }
         countdown(3, phase: .waitBeforeBot,
-                  label: { "Laat de muis los — de bot begint over \($0) s. Raak de muis niet aan." }) { [weak self] in
+                  label: { "Laat de muis los — de bot begint over \($0) s." }) { [weak self] in
             self?.runBotPhase(seconds: seconds)
         }
     }
@@ -669,11 +687,26 @@ final class AppModel: ObservableObject {
         let total = trials.count
 
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            // Lock the mouse: moving the physical mouse or trackpad no longer moves the
+            // cursor, so you cannot disturb the bot. The bot still drives the cursor through
+            // posted events. Always re-enabled afterwards — even on error — so the mouse is
+            // never left stuck; a key press (below) is the way out.
+            _ = CGAssociateMouseAndMouseCursorPosition(0)
+            defer { _ = CGAssociateMouseAndMouseCursorPosition(1) }
+
+            let loopStart = Date()
             let driver = MacMouseDriver()
-            driver.guardEnabled = true
-            driver.shouldStop = { [weak driver] in
-                flag.value || (driver?.userIsBack() ?? false) || Date() >= deadline
-                    || ScreenWatch.shared.screenLocked()
+            // The mouse is locked, so the "did the user grab the mouse" guard is both
+            // unnecessary and wrong (it would fire on the bot's own movement). Off instead,
+            // with a keyboard escape hatch.
+            driver.guardEnabled = false
+            // The mouse is locked, so place the cursor explicitly (a posted event alone may
+            // not move it while disassociated).
+            driver.forceWarp = true
+            driver.shouldStop = {
+                flag.value || Date() >= deadline || ScreenWatch.shared.screenLocked()
+                    // Any key pressed after the bot started means: stop and give me the mouse.
+                    || UserActivity.secondsSinceKeyboard() < Date().timeIntervalSince(loopStart)
             }
             let session = MotionSession(profile: profile, library: library)
             if varies { session.enableSlowVariation(drift) }
@@ -687,19 +720,21 @@ final class AppModel: ObservableObject {
                     if driver.shouldStop?() == true { throw DriverError.cancelled }
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self, self.comparePhase == .recordingBot else { return }
-                        self.compareStatus = "Opname 2 van 2 — de bot herhaalt je bewegingen (\(i + 1)/\(total)). Raak de muis niet aan."
+                        self.compareStatus = "Opname 2 van 2 — de bot herhaalt je bewegingen (\(i + 1)/\(total)). Muis vergrendeld; Esc om te stoppen."
                     }
                     // Same displacement vector and target size as your move, started from
                     // wherever the bot's cursor is now (clamped to the screen if it runs off).
                     let to = driver.cursor + (trial.target - trial.start)
                     try driver.play(session.move(from: driver.cursor, to: to, targetWidth: trial.width))
-                    try driver.play(session.hover(at: driver.cursor, duration: session.uniform(0.25...0.6)))
                     done = i + 1
+                    // A still pause, posting nothing, so the recording has a real time gap
+                    // there. That gap is what splits the capture back into one trial per move
+                    // (MovementSegmenter cuts on silence), and it mirrors the pauses between
+                    // your own movements.
+                    Thread.sleep(forTimeInterval: session.uniform(0.3...0.6))
                 }
-            } catch DriverError.userTookOver {
-                interrupted = "je bewoog zelf de muis"
             } catch DriverError.cancelled {
-                if done < total { interrupted = "onderbroken (muis aangeraakt of scherm vergrendeld)" }
+                if done < total { interrupted = "gestopt" }
             } catch {
                 interrupted = "\(error)"
             }
