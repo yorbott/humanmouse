@@ -444,6 +444,15 @@ struct ComparisonCard: View {
                     .disabled(running)
             }
             RowDivider()
+            SettingRow("Hergebruik mijn opname",
+                       subtitle: model.compareReferenceAvailable
+                        ? "Vergelijk elke bot-run tegen je laatst opgenomen bewegingen — zo meet je de bot, niet een nieuwe opname."
+                        : "Neem eerst één keer op; daarna kun je die opname hergebruiken.") {
+                Toggle("", isOn: $model.compareReuseReference)
+                    .labelsHidden()
+                    .disabled(running || !model.compareReferenceAvailable)
+            }
+            RowDivider()
             statusRow
             if let result = model.compareResult, model.comparePhase == .done {
                 RowDivider()

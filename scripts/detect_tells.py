@@ -117,6 +117,23 @@ def speeds(tr):
     return out
 
 
+def observed_times(tr):
+    """De tijdstippen die één gemeenschappelijke waarnemer zou loggen: rond de cursor af op
+    hele pixels en houd een sample alleen als die pixel verandert. Identiek toegepast op mens
+    en bot haalt dit het verschil in opnamemethode eruit (mens op verandering bemonsterd, bot
+    elk gepost sample), zodat de report-interval-kenmerken dezelfde lens vergelijken en geen
+    meetartefact meer zijn. Trage fases laten bij beiden een gat vallen, snelle niet."""
+    t, x, y = tr["t"], tr["x"], tr["y"]
+    times = []
+    last = None
+    for i in range(len(t)):
+        q = (round(x[i]), round(y[i]))
+        if q != last:
+            times.append(t[i])
+            last = q
+    return times
+
+
 # ---------------------------------------------------------------------------
 # Kenmerken per beweging — de signalen waar detectoren op letten
 # ---------------------------------------------------------------------------
@@ -163,7 +180,11 @@ def features(tr):
         f["jerk_genormaliseerd"] = nj
 
     # --- Bemonstering / timing (sterk signaal voor synthese) ---
-    dt = [t[i + 1] - t[i] for i in range(n - 1) if t[i + 1] - t[i] > 0]
+    # Bekeken door dezelfde waarnemer-lens voor mens én bot (zie observed_times): de intervallen
+    # meten dan één gemeenschappelijke observer, niet hoe elk signaal is opgenomen. Zonder dit is
+    # dit een opname-artefact (mens op verandering, bot elk sample), geen echt botsignaal.
+    obs = observed_times(tr)
+    dt = [obs[i + 1] - obs[i] for i in range(len(obs) - 1) if obs[i + 1] - obs[i] > 0]
     if dt:
         md = st.fmean(dt)
         f["dt_gem_ms"] = md * 1000

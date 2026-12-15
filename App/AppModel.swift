@@ -234,6 +234,14 @@ final class AppModel: ObservableObject {
     }() {
         didSet { UserDefaults.standard.set(compareMinutes, forKey: "compareMinutes") }
     }
+    /// Reuse the last recorded human reference instead of recording a fresh one, so every bot
+    /// run is compared against the *same* movements — otherwise the baseline shifts each run and
+    /// you cannot tell a real improvement from recording-to-recording noise.
+    @Published var compareReuseReference = UserDefaults.standard.bool(forKey: "compareReuseReference") {
+        didSet { UserDefaults.standard.set(compareReuseReference, forKey: "compareReuseReference") }
+    }
+    /// Whether a saved human reference recording (with enough movements) exists to reuse.
+    var compareReferenceAvailable: Bool { (AppModel.savedReferenceTrials()?.count ?? 0) >= 5 }
     @Published private(set) var comparePhase: ComparePhase = .idle
     /// A comparison is in progress (not idle, finished or failed).
     var compareIsRunning: Bool {
@@ -316,10 +324,6 @@ final class AppModel: ObservableObject {
         // more than a person (the self-similarity tell). The presets and the fitter keep their
         // own defaults, so this is the app's choice, applied here at the single point of use.
         if p.motorConsistency == 0 { p.motorConsistency = 0.7 }
-        // Model a real sensor dropping reports the cursor is too slow to trigger, so the report
-        // intervals pick up the right-skewed, irregular timing a mouse shows at the slow start
-        // and end of a move, instead of a near-constant clock. Tunable; 0 would keep every sample.
-        if p.deviceUnit == 0 { p.deviceUnit = 1.0 }
         // Stop fussing like a person does: settle once the cursor is inside the target instead of
         // micro-centring it. The fitter leaves these untouched, so they carry into a fitted
         // profile too. This cuts the over-correcting that made the bot slower, longer and less
@@ -714,6 +718,17 @@ final class AppModel: ObservableObject {
         compareHumanURL = nil
         let seconds = max(10, compareMinutes * 60)
 
+        // Reuse a saved reference: skip recording and let the bot replay the same movements as
+        // last time, so a changed result reflects the bot, not a new (and different) recording.
+        if compareReuseReference, let url = AppModel.savedReferenceURL(),
+           let trials = AppModel.savedReferenceTrials(), trials.count >= 5 {
+            compareHumanURL = url
+            compareHumanTrials = trials
+            compareStatus = "Opgeslagen opname hergebruikt (\(trials.count) bewegingen)."
+            startBotPhase(seconds: seconds)
+            return
+        }
+
         // Phase 1: record the user.
         comparePhase = .recordingSelf
         let recorder = MouseRecorder(recordsInput: true)
@@ -981,6 +996,22 @@ final class AppModel: ObservableObject {
     private static func compareFileURL(_ kind: String) -> URL {
         let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
         return compareDirectory().appendingPathComponent("\(f.string(from: Date()))-\(kind).json")
+    }
+
+    /// The most recent saved human reference recording ("…-mens.json"), used when you choose to
+    /// reuse it so every bot run is measured against the same movements. The files are
+    /// timestamped, so the newest one is the latest reference.
+    static func savedReferenceURL() -> URL? {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: compareDirectory(), includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.lastPathComponent.hasSuffix("-mens.json") }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }.first
+    }
+
+    static func savedReferenceTrials() -> [Trial]? {
+        guard let url = savedReferenceURL(),
+              let recording = try? TrialRecording.load(from: url) else { return nil }
+        return recording.trials
     }
 
     /// The analysis script: bundled in the app, or in the source checkout it was built from.

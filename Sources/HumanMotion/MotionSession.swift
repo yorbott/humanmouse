@@ -66,8 +66,6 @@ public final class MotionSession {
         guard end > 0 else { return samples }
         samples.reserveCapacity(Int(end * profile.pollingRate) + 4)
         var t = 0.0
-        let unit = max(0, profile.deviceUnit)
-        var lastKept: Vec2? = nil
         while t < end {
             let next = min(t + nextReportInterval(), end)
             let dt = next - t
@@ -76,16 +74,7 @@ public final class MotionSession {
             let offset = plan.isPaused(at: t)
                 ? noise.offset
                 : noise.step(dt: dt, velocity: plan.velocity(at: t), profile: profile, rng: &rng)
-            let position = plan.position(at: t) + offset
-            // Drop reports the cursor is too slow to trigger: an observer polling on change sees
-            // nothing until the cursor has moved a whole device unit, so the interval stretches.
-            // Noise still steps every tick above, so the dynamics are unchanged — only whether a
-            // sample is emitted. The final sample is always kept so the move ends where it should.
-            if unit > 0, let last = lastKept, t < end, (position - last).length < unit {
-                continue
-            }
-            samples.append(TrajectorySample(t: t, position: position))
-            lastKept = position
+            samples.append(TrajectorySample(t: t, position: plan.position(at: t) + offset))
         }
         return samples
     }
