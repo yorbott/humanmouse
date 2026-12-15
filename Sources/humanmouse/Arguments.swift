@@ -14,6 +14,11 @@ struct Arguments {
         "width", "seed", "profile", "profile-file", "out", "speed", "rate", "count", "svg", "csv", "runs", "seconds", "hand", "after",
     ]
 
+    /// Switches without a value.
+    static let switches: Set<String> = [
+        "help", "no-guard", "steady", "right", "double", "stay-in-area", "clicks", "middle-drag", "scroll", "keep-awake",
+    ]
+
     var positional: [String] = []
     var options: [String: String] = [:]
     var flags: Set<String> = []
@@ -35,6 +40,50 @@ struct Arguments {
             }
             i += 1
         }
+    }
+
+    /// Rejects unknown or misspelled options and options missing their value, instead of
+    /// silently ignoring them (a typo like --click would otherwise just never click).
+    func validate() throws {
+        for key in flags.sorted() where !Arguments.switches.contains(key) {
+            if Arguments.valued.contains(key) { throw CLIError("--\(key) expects a value") }
+            let known = Arguments.switches.union(Arguments.valued)
+            if let close = known.min(by: { Arguments.distance(key, $0) < Arguments.distance(key, $1) }),
+               Arguments.distance(key, close) <= 2 {
+                throw CLIError("unknown option --\(key); did you mean --\(close)?")
+            }
+            throw CLIError("unknown option --\(key). Run 'humanmouse help'.")
+        }
+    }
+
+    /// Edit distance, for suggesting the option that was probably meant.
+    static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        guard !a.isEmpty, !b.isEmpty else { return max(a.count, b.count) }
+        var row = Array(0...b.count)
+        for i in 1...a.count {
+            var previous = row[0]
+            row[0] = i
+            for j in 1...b.count {
+                let current = row[j]
+                row[j] = min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] == b[j - 1] ? 0 : 1))
+                previous = current
+            }
+        }
+        return row[b.count]
+    }
+
+    /// A number that must lie in `range`.
+    func double(_ key: String, in range: ClosedRange<Double>) throws -> Double? {
+        guard let v = try double(key) else { return nil }
+        guard range.contains(v) else {
+            throw CLIError("--\(key) must be between \(Arguments.format(range.lowerBound)) and \(Arguments.format(range.upperBound))")
+        }
+        return v
+    }
+
+    private static func format(_ v: Double) -> String {
+        v == v.rounded() ? String(Int(v)) : String(v)
     }
 
     func double(_ key: String) throws -> Double? {

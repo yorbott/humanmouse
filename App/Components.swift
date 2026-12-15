@@ -273,7 +273,7 @@ struct PermissionBanner: View {
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.orange))
             VStack(alignment: .leading, spacing: 3) {
                 Text("Toestemming nodig").font(.headline)
-                Text("Zet HumanMouse aan onder Systeemvoorkeuren › Beveiliging en privacy › Toegankelijkheid. Kalibreren en analyseren werken ook zonder.")
+                Text("Zet HumanMouse aan onder Systeeminstellingen › Privacy en beveiliging › Toegankelijkheid (macOS 12: Systeemvoorkeuren › Beveiliging en privacy). Kalibreren en analyseren werken ook zonder.")
                     .font(.callout)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

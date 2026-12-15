@@ -153,7 +153,11 @@ public final class WanderPlanner {
         let w = width(session)
 
         let habits = session.profile
-        if options.middleDrag && session.uniform(0...1) < habits.wanderMiddleChance {
+        // Like a click, a middle press only happens away from the menu bar and the Dock: it
+        // presses where the cursor is and releases at the target, so both must be safe (a
+        // middle click on the Dock or a browser tab has real effects).
+        if options.middleDrag && isSafeToClick(cursor) && isSafeToClick(target)
+            && session.uniform(0...1) < habits.wanderMiddleChance {
             actions.append(.middleDrag(to: target, width: w))
             return actions
         }

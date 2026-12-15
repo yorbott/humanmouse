@@ -53,8 +53,7 @@ final class CalibrationModel: ObservableObject {
 
     /// Reloads the coverage of the saved movements (for the overview).
     func refreshCoverage() {
-        let saved = (try? TrialRecording.load(from: ProfileStore.personalRecordingURL))?.trials ?? []
-        coverage = LibraryCoverage(trials: saved)
+        coverage = LibraryCoverage(trials: app?.savedTrials ?? [])
     }
 
     func start() {
@@ -139,7 +138,11 @@ final class CalibrationModel: ObservableObject {
                     self.phase = .done
                     self.app?.setReport(report, source: "Kalibratie (\(data.count) bewegingen)", trials: data)
                 case .failure(let error):
-                    self.phase = .failed("\(error)")
+                    if case let FitError.notEnoughData(usable, needed) = error {
+                        self.phase = .failed("Te weinig bruikbare bewegingen (\(usable), minimaal \(needed)).")
+                    } else {
+                        self.phase = .failed("De analyse ging mis: \(AppModel.describe(error))")
+                    }
                 }
             }
         }
@@ -249,6 +252,15 @@ struct CalibrationView: View {
         }
         .onChange(of: cal.isRunning) { running in
             if running { showCoverage = false }
+        }
+        // Leaving the page (another section, ⌘1–4) ends a round in progress: otherwise the
+        // recorder keeps polling and idle mode stays blocked, waiting for a calibration
+        // nobody can finish from another page.
+        .onDisappear {
+            if cal.isRunning {
+                cal.cancel()
+                model.status = "Kalibratie afgebroken: je ging naar een ander onderdeel"
+            }
         }
         .navigationTitle("Kalibreren")
         .navigationSubtitle("Klik de stippen zoals je normaal zou doen")

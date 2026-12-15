@@ -613,9 +613,23 @@ public final class MouseRecorder {
         return storage
     }
 
-    /// Samples with start <= t <= end.
+    /// Samples with start <= t <= end. Samples are stored in time order, so the range is
+    /// found by binary search, without copying the whole recording (calibration asks for
+    /// this on every click, while the recording keeps growing).
     public func samples(from startTime: Double, to endTime: Double) -> [TrajectorySample] {
-        samples.filter { $0.t >= startTime && $0.t <= endTime }
+        lock.lock()
+        defer { lock.unlock() }
+        func firstIndex(where isPast: (TrajectorySample) -> Bool) -> Int {
+            var low = 0, high = storage.count
+            while low < high {
+                let mid = (low + high) / 2
+                if isPast(storage[mid]) { high = mid } else { low = mid + 1 }
+            }
+            return low
+        }
+        let from = firstIndex { $0.t >= startTime }
+        let to = firstIndex { $0.t > endTime }
+        return from < to ? Array(storage[from..<to]) : []
     }
 
     public func reset() {
