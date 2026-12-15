@@ -122,7 +122,7 @@ Dit bouwt de app, zet hem in */Programma's* (Applications) en opent hem. Daarna 
 
 ### Vergelijk mens en bot (experimenteel)
 
-Zet dit aan in *HumanMouse › Instellingen… › Experimenteel*. Op het Analyse-scherm komt dan een knop *Vergelijken*: hij neemt eerst jou een ingestelde tijd op (standaard 1 minuut), daarna de bot even lang (raak de muis dan niet aan), en draait vervolgens `scripts/detect_tells.py` op beide. De uitslag — welke kenmerken mens en bot scheiden — zie je meteen in de app. De twee opnames worden bewaard in *~/Library/Application Support/humanmouse/vergelijking/*, zodat je ze ook los kunt analyseren. Vereist `python3` op je Mac.
+Zet dit aan in *HumanMouse › Instellingen… › Experimenteel*. Op het Analyse-scherm komt dan een knop *Start vergelijking*: hij neemt eerst jou een ingestelde tijd op (standaard 1 minuut), en laat daarna de bot **exact dezelfde bewegingen nalopen** — dezelfde afstanden en doelgroottes (raak de muis dan niet aan). Zo verschillen de twee opnames alleen in de beweging zelf, niet in de taak, en meet je eerlijk. Vervolgens draait `scripts/detect_tells.py` op beide en zie je de uitslag — welke kenmerken mens en bot scheiden — meteen in de app. De twee opnames worden bewaard in *~/Library/Application Support/humanmouse/vergelijking/*, zodat je ze ook los kunt analyseren. Vereist `python3` op je Mac.
 
 ### Bijwerken vanuit de app
 

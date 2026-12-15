@@ -437,9 +437,9 @@ struct ComparisonCard: View {
 
     var body: some View {
         SettingsSection("Vergelijk mens en bot",
-                        footer: "Neemt eerst jou op, dan de bot, en draait detect_tells.py op beide. Tijdens de bot-opname: raak de muis niet aan.") {
-            SettingRow("Duur per opname", subtitle: "Zelfde tijd voor jou en voor de bot.") {
-                Stepper(model.compareMinutes < 1 ? "\\(Int(model.compareMinutes * 60)) s"
+                        footer: "Neemt eerst jou op; daarna herhaalt de bot exact dezelfde bewegingen en draait detect_tells.py op beide. Tijdens de bot-opname: raak de muis niet aan.") {
+            SettingRow("Hoe lang jij opneemt", subtitle: "De bot speelt daarna je bewegingen na — zo telt alleen de beweging, niet de taak.") {
+                Stepper(model.compareMinutes < 1 ? "\(Int(model.compareMinutes * 60)) s"
                         : String(format: "%g min", model.compareMinutes),
                         value: $model.compareMinutes, in: 0.5...10, step: 0.5)
                     .monospacedDigit()

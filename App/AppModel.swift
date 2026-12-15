@@ -186,6 +186,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var compareResult: String?
     @Published private(set) var compareFiles: (human: URL, bot: URL)?
     private var compareHumanURL: URL?
+    /// The movements you just made, so the bot can repeat the same distances and target
+    /// sizes — a fair test, where only the motion itself can differ, not the task.
+    private var compareHumanTrials: [Trial] = []
 
     // Idle mode
     @Published var idleEnabled = UserDefaults.standard.bool(forKey: "idleEnabled") {
@@ -628,6 +631,7 @@ final class AppModel: ObservableObject {
                     self.comparePhase = .failed("Te weinig eigen bewegingen opgenomen (\(trials.count)). Beweeg de hele tijd door en probeer het opnieuw.")
                     return
                 }
+                self.compareHumanTrials = trials
                 self.startBotPhase(seconds: seconds)
             }
         }
@@ -655,13 +659,14 @@ final class AppModel: ObservableObject {
         let varies = slowVariation
         let drift = variationSettings
         let moveSpread = moveTempoSpread
-        let options = wanderOptions
-        let widths = wanderWidths
         let flag = stopFlag
-        let deadline = Date().addingTimeInterval(seconds)
-
-        countdown(seconds, phase: .recordingBot,
-                  label: { "Opname 2 van 2 — de bot beweegt. Raak de muis niet aan. Nog \($0) s." }) { }
+        // The bot repeats the movements you just made (same displacement and target size
+        // for each), so the two recordings only differ in the motion itself — not in how far
+        // or to what size of target you happened to move. A safety cap keeps a stuck run from
+        // going on forever; the real length follows your own moves.
+        let trials = compareHumanTrials
+        let deadline = Date().addingTimeInterval(max(120, seconds * 4 + 30))
+        let total = trials.count
 
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             let driver = MacMouseDriver()
@@ -673,14 +678,28 @@ final class AppModel: ObservableObject {
             let session = MotionSession(profile: profile, library: library)
             if varies { session.enableSlowVariation(drift) }
             session.moveTempoSD = moveSpread
+            driver.syncCursor()
             driver.startCapture()
             var interrupted: String?
+            var done = 0
             do {
-                try IdleWander.run(driver: driver, session: session, options: options, style: .idle, widthRange: widths)
+                for (i, trial) in trials.enumerated() {
+                    if driver.shouldStop?() == true { throw DriverError.cancelled }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self = self, self.comparePhase == .recordingBot else { return }
+                        self.compareStatus = "Opname 2 van 2 — de bot herhaalt je bewegingen (\(i + 1)/\(total)). Raak de muis niet aan."
+                    }
+                    // Same displacement vector and target size as your move, started from
+                    // wherever the bot's cursor is now (clamped to the screen if it runs off).
+                    let to = driver.cursor + (trial.target - trial.start)
+                    try driver.play(session.move(from: driver.cursor, to: to, targetWidth: trial.width))
+                    try driver.play(session.hover(at: driver.cursor, duration: session.uniform(0.25...0.6)))
+                    done = i + 1
+                }
             } catch DriverError.userTookOver {
                 interrupted = "je bewoog zelf de muis"
             } catch DriverError.cancelled {
-                if Date() < deadline.addingTimeInterval(-0.5) { interrupted = "onderbroken (muis aangeraakt of scherm vergrendeld)" }
+                if done < total { interrupted = "onderbroken (muis aangeraakt of scherm vergrendeld)" }
             } catch {
                 interrupted = "\(error)"
             }
@@ -702,7 +721,7 @@ final class AppModel: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let trials = MovementSegmenter.trials(from: samples)
             let bot = AppModel.compareFileURL("bot")
-            try? TrialRecording(source: "HumanMouse (\(Int(seconds)) s)", trials: trials).save(to: bot)
+            try? TrialRecording(source: "HumanMouse (je bewegingen nagespeeld)", trials: trials).save(to: bot)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if trials.count < 5 {

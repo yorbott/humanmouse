@@ -145,7 +145,7 @@ public final class MacMouseDriver {
     private var captured: [TrajectorySample] = []
 
     /// Starts logging every posted cursor position with a continuous clock, so the bot's
-    /// own movement can be saved exactly as any observer would see it (pixel-snapped).
+    /// own movement can be saved exactly as any observer would see it.
     public func startCapture() {
         capturing = true
         captureStart = DispatchTime.now().uptimeNanoseconds
@@ -167,7 +167,7 @@ public final class MacMouseDriver {
             // Checked on every sample, also while the cursor rests, so a returning user
             // is noticed during pauses too.
             try checkForUserInput()
-            let p = snap(sample.position)
+            let p = onScreen(sample.position)
             if p == lastPosted { continue }
             try postMove(to: p)
             if capturing {
@@ -240,9 +240,13 @@ public final class MacMouseDriver {
 
     // MARK: Internals
 
-    /// Keep the cursor on a display (never in the gap between displays of different sizes)
-    /// and snap it to the pixel grid of that display.
-    private func snap(_ v: Vec2) -> CGPoint {
+    /// Keeps the cursor on a display (never in the gap between displays of different sizes).
+    /// Deliberately does NOT round to the pixel grid: a real pointer, with acceleration
+    /// applied by the OS, lands on sub-pixel coordinates, so snapping every posted point to a
+    /// whole pixel was a dead giveaway — the fraction of samples sitting exactly on an integer
+    /// pixel went from almost none for a human to most of them for the bot. The position is
+    /// clamped to the nearest display's bounds only; its fractional part is kept as-is.
+    private func onScreen(_ v: Vec2) -> CGPoint {
         guard !displays.isEmpty else { return CGPoint(x: v.x, y: v.y) }
         func distance(_ r: CGRect) -> Double {
             let dx = max(Double(r.minX) - v.x, 0, v.x - Double(r.maxX))
@@ -250,11 +254,9 @@ public final class MacMouseDriver {
             return hypot(dx, dy)
         }
         let display = displays.min { distance($0.bounds) < distance($1.bounds) }!
-        let r = display.bounds, scale = display.scale
-        var x = min(max(v.x, Double(r.minX)), Double(r.maxX) - 1)
-        var y = min(max(v.y, Double(r.minY)), Double(r.maxY) - 1)
-        x = (x * scale).rounded() / scale
-        y = (y * scale).rounded() / scale
+        let r = display.bounds
+        let x = min(max(v.x, Double(r.minX)), Double(r.maxX) - 1)
+        let y = min(max(v.y, Double(r.minY)), Double(r.maxY) - 1)
         return CGPoint(x: x, y: y)
     }
 
