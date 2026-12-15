@@ -316,6 +316,18 @@ final class AppModel: ObservableObject {
         // more than a person (the self-similarity tell). The presets and the fitter keep their
         // own defaults, so this is the app's choice, applied here at the single point of use.
         if p.motorConsistency == 0 { p.motorConsistency = 0.7 }
+        // Model a real sensor dropping reports the cursor is too slow to trigger, so the report
+        // intervals pick up the right-skewed, irregular timing a mouse shows at the slow start
+        // and end of a move, instead of a near-constant clock. Tunable; 0 would keep every sample.
+        if p.deviceUnit == 0 { p.deviceUnit = 1.0 }
+        // Stop fussing like a person does: settle once the cursor is inside the target instead of
+        // micro-centring it. The fitter leaves these untouched, so they carry into a fitted
+        // profile too. This cuts the over-correcting that made the bot slower, longer and less
+        // prone to overshoot than you. Precise work keeps its own careful tolerance.
+        if choice != .precise {
+            if p.targetTolerance < 0.42 { p.targetTolerance = 0.42 }
+            if p.maxCorrections > 3 { p.maxCorrections = 3 }
+        }
         return p
     }
 

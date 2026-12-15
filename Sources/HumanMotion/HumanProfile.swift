@@ -92,6 +92,12 @@ public struct HumanProfile: Sendable, Codable, Equatable {
     public var pollingRate: Double = 125
     /// SD of the report interval (s), USB polling is not perfectly regular.
     public var pollingJitter: Double = 0.0006
+    /// Smallest cursor movement (points) an observer polling on change registers as a new
+    /// report. A real sensor reports in whole device counts, so while the cursor moves less
+    /// than this between ticks — at the slow start and end of a move — no change is seen and
+    /// the gap grows, giving the right-skewed, irregular report intervals a real mouse shows.
+    /// 0 keeps every rendered sample (the original behaviour).
+    public var deviceUnit: Double = 0
 
     // MARK: Clicks
 
@@ -166,6 +172,7 @@ public struct HumanProfile: Sendable, Codable, Equatable {
         try read(.speedNoise, &speedNoise)
         try read(.pollingRate, &pollingRate)
         try read(.pollingJitter, &pollingJitter)
+        try read(.deviceUnit, &deviceUnit)
         try read(.clickHoldMedian, &clickHoldMedian)
         try read(.clickHoldSigma, &clickHoldSigma)
         try read(.preClickDwellMedian, &preClickDwellMedian)
