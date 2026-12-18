@@ -54,6 +54,13 @@ struct SettingsView: View {
                           isOn: $model.startAtLogin)
             }
 
+            SettingsSection("Muis",
+                            footer: "Keert alleen een extern muiswiel om; je trackpad houdt de ‘natuurlijke’ richting van macOS. Zet macOS-scrollen op natuurlijk en zet dit aan voor normaal muiswiel-scrollen. Vereist Toegankelijkheid.") {
+                ToggleRow("Extern muiswiel omkeren",
+                          subtitle: "Muiswiel scrollt ‘normaal’, trackpad blijft ‘natuurlijk’.",
+                          isOn: $model.reverseMouseScroll)
+            }
+
             SettingsSection("Bediening") {
                 SettingRow("Automatisch bewegen aan of uit",
                            subtitle: model.hotKeyAvailable ? "Werkt vanuit elke app." : "Deze sneltoets is al in gebruik door een andere app.",

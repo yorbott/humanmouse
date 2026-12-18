@@ -210,6 +210,15 @@ final class AppModel: ObservableObject {
     @Published private(set) var isAnalysing = false
     @Published var status = "Klaar"
     @Published private(set) var trusted = MacMouseDriver.isTrusted(prompt: false)
+    private let scrollReverser = ScrollReverser()
+    /// Flip the external mouse wheel to traditional scrolling while the trackpad keeps macOS's
+    /// "natural" direction. A standalone utility, independent of the motion engine.
+    @Published var reverseMouseScroll = UserDefaults.standard.bool(forKey: "reverseMouseScroll") {
+        didSet {
+            UserDefaults.standard.set(reverseMouseScroll, forKey: "reverseMouseScroll")
+            applyScrollReverser(prompt: true)
+        }
+    }
     @Published private(set) var preview: [[TrajectorySample]] = []
     @Published private(set) var report: FitReport?
     @Published private(set) var reportSource = ""
@@ -344,6 +353,18 @@ final class AppModel: ObservableObject {
 
     func refreshTrust(prompt: Bool = false) {
         trusted = MacMouseDriver.isTrusted(prompt: prompt)
+    }
+
+    /// Starts or stops the scroll-wheel reverser to match the setting. Intercepting events needs
+    /// Accessibility permission, so when turning it on we check (and optionally prompt for) trust.
+    func applyScrollReverser(prompt: Bool) {
+        guard reverseMouseScroll else { scrollReverser.stop(); return }
+        refreshTrust(prompt: prompt)
+        guard trusted else {
+            status = "Scroll omkeren heeft Toegankelijkheid nodig."
+            return
+        }
+        scrollReverser.start()
     }
 
     func openAccessibilitySettings() {
@@ -609,6 +630,8 @@ final class AppModel: ObservableObject {
             hotKey = HotKey { [weak self] in self?.toggleIdleFromShortcut() }
             hotKeyAvailable = hotKey != nil
         }
+        // Resume the scroll reverser if it was left on, without prompting on launch.
+        applyScrollReverser(prompt: false)
     }
 
     /// ⌃⌥⌘I: automatic movement on or off, with a sound, since the window is often hidden.
