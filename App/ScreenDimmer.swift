@@ -1,24 +1,30 @@
 import AppKit
+import CoreGraphics
 
-/// Dims the screen far below the hardware's dimmest backlight by laying a translucent black
-/// window over every display — for working at night without keeping someone awake. The backlight
-/// cannot go below its own floor, so this darkens on top of it in software.
+/// Dims every display far below the hardware's dimmest backlight by lowering the display's
+/// colour-output (gamma) ramp in software — for working at night without keeping someone awake.
+/// The backlight cannot go below its own floor, so this darkens the output on top of it.
 ///
-/// Each overlay sits above everything (menu bar included) but lets clicks, keys and the cursor
-/// pass straight through, so you keep using the Mac normally. A cap keeps the screen from going
-/// fully black, so you can always find the control to turn it back up.
+/// This works at the GPU output stage, so it dims *everything* the screen shows: every desktop
+/// (Space), the menu bar, and full-screen video. A translucent overlay window cannot do that —
+/// a window from a menu-bar app never joins another app's full-screen Space — which is why the
+/// dim used to vanish over full-screen video. A cap keeps the output from going fully black, so
+/// the control to turn it back up always stays visible.
+///
+/// Because it drives the same display gamma that Night Shift / f.lux use, it does not combine
+/// with those: whichever ran last wins.
 final class ScreenDimmer {
-    private var windows: [NSWindow] = []
-    private var observer: NSObjectProtocol?
-    private var spaceObserver: NSObjectProtocol?
     private var active = false
     private var level = 0.0
+    private var dimming = false
+    private var screenObserver: NSObjectProtocol?
+    private var quitObserver: NSObjectProtocol?
 
-    /// Darkest allowed overlay (never fully black, so the screen stays just visible enough to
+    /// Darkest allowed dim (never fully black, so the screen stays just visible enough to
     /// turn it off again).
     static let maxLevel = 0.92
 
-    /// Applies the dim: a black overlay at `level` (0…maxLevel) on every screen when `active`.
+    /// Applies the dim: scales every display's output down by `level` (0…maxLevel) when `active`.
     func set(active: Bool, level: Double) {
         self.active = active
         self.level = min(max(level, 0), ScreenDimmer.maxLevel)
@@ -26,67 +32,61 @@ final class ScreenDimmer {
     }
 
     private func apply() {
-        guard active, level > 0.001 else { teardown(); return }
-        // Only rebuild when the set of screens changed; a level change just restyles the overlays,
-        // so dragging the slider does not thrash windows.
-        if windows.count != NSScreen.screens.count {
-            rebuildWindows()
+        guard active, level > 0.001 else { restore(); return }
+        applyGamma()
+        installObservers()
+    }
+
+    /// Lowers each display's white point to `1 - level`, so white comes out dimmer while black
+    /// stays black — a straight dim of the whole output, across all Spaces and full-screen apps.
+    private func applyGamma() {
+        let scale = CGGammaValue(1.0 - level)
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &displays, &count) == .success else { return }
+        for i in 0..<Int(count) {
+            CGSetDisplayTransferByFormula(
+                displays[i],
+                0, scale, 1.0,   // red:   black point, white point, gamma
+                0, scale, 1.0,   // green
+                0, scale, 1.0)   // blue
         }
-        for window in windows { window.alphaValue = level }
-        if observer == nil {
-            // Rebuild when displays are added, removed or rearranged, or resolution changes.
-            observer = NotificationCenter.default.addObserver(
+        dimming = true
+    }
+
+    /// Puts the displays back to their calibrated gamma.
+    private func restore() {
+        if dimming {
+            CGDisplayRestoreColorSyncSettings()
+            dimming = false
+        }
+        if let screenObserver = screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
+    }
+
+    private func installObservers() {
+        if screenObserver == nil {
+            // Adding, removing or rebuilding a display resets its gamma ramp — re-apply the dim.
+            screenObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification,
-                object: nil, queue: .main) { [weak self] _ in self?.apply() }
+                object: nil, queue: .main) { [weak self] _ in
+                    guard let self = self, self.active, self.level > 0.001 else { return }
+                    self.applyGamma()
+                }
         }
-        if spaceObserver == nil {
-            // .canJoinAllSpaces carries the overlay to other desktops, but above a native-fullscreen
-            // app (its own Space) the overlay must re-assert itself to the front after each switch.
-            spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.activeSpaceDidChangeNotification,
-                object: nil, queue: .main) { [weak self] _ in self?.reassertFront() }
-        }
-    }
-
-    /// Re-orders the overlays to the front without rebuilding them, so they stay on top after a
-    /// Space switch or when a fullscreen app takes over its own Space.
-    private func reassertFront() {
-        guard active, level > 0.001 else { return }
-        for window in windows { window.orderFrontRegardless() }
-    }
-
-    private func rebuildWindows() {
-        teardownWindows()
-        for screen in NSScreen.screens {
-            let window = NSWindow(contentRect: screen.frame, styleMask: .borderless,
-                                  backing: .buffered, defer: false, screen: screen)
-            window.isReleasedWhenClosed = false
-            window.backgroundColor = .black
-            window.isOpaque = false
-            window.hasShadow = false
-            window.ignoresMouseEvents = true          // clicks and the cursor pass through
-            window.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))  // above the menu bar
-            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-            window.setFrame(screen.frame, display: true)
-            window.orderFrontRegardless()
-            windows.append(window)
+        if quitObserver == nil {
+            // Gamma is a global display setting; guarantee it is restored when the app quits.
+            quitObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification,
+                object: nil, queue: .main) { [weak self] _ in
+                    if self?.dimming == true { CGDisplayRestoreColorSyncSettings() }
+                }
         }
     }
 
-    private func teardownWindows() {
-        for window in windows { window.orderOut(nil) }
-        windows.removeAll()
-    }
-
-    private func teardown() {
-        teardownWindows()
-        if let observer = observer {
-            NotificationCenter.default.removeObserver(observer)
-            self.observer = nil
-        }
-        if let spaceObserver = spaceObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
-            self.spaceObserver = nil
-        }
+    deinit {
+        if dimming { CGDisplayRestoreColorSyncSettings() }
     }
 }
