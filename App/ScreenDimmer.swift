@@ -10,6 +10,7 @@ import AppKit
 final class ScreenDimmer {
     private var windows: [NSWindow] = []
     private var observer: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
     private var active = false
     private var level = 0.0
 
@@ -38,6 +39,20 @@ final class ScreenDimmer {
                 forName: NSApplication.didChangeScreenParametersNotification,
                 object: nil, queue: .main) { [weak self] _ in self?.apply() }
         }
+        if spaceObserver == nil {
+            // .canJoinAllSpaces carries the overlay to other desktops, but above a native-fullscreen
+            // app (its own Space) the overlay must re-assert itself to the front after each switch.
+            spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification,
+                object: nil, queue: .main) { [weak self] _ in self?.reassertFront() }
+        }
+    }
+
+    /// Re-orders the overlays to the front without rebuilding them, so they stay on top after a
+    /// Space switch or when a fullscreen app takes over its own Space.
+    private func reassertFront() {
+        guard active, level > 0.001 else { return }
+        for window in windows { window.orderFrontRegardless() }
     }
 
     private func rebuildWindows() {
@@ -51,7 +66,7 @@ final class ScreenDimmer {
             window.hasShadow = false
             window.ignoresMouseEvents = true          // clicks and the cursor pass through
             window.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))  // above the menu bar
-            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
             window.setFrame(screen.frame, display: true)
             window.orderFrontRegardless()
             windows.append(window)
@@ -68,6 +83,10 @@ final class ScreenDimmer {
         if let observer = observer {
             NotificationCenter.default.removeObserver(observer)
             self.observer = nil
+        }
+        if let spaceObserver = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver = nil
         }
     }
 }
