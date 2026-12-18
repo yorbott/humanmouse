@@ -77,9 +77,13 @@ struct MenuBarPanel: View {
                 permissionNotice
             }
 
-            startStopButton
+            if model.isRunning {
+                startStopButton
+            }
 
             idleCard
+
+            utilitiesCard
 
             UpdateCard(compact: true)
 
@@ -208,6 +212,53 @@ struct MenuBarPanel: View {
             }
             .disabled(!model.idleEnabled)
             .opacity(model.idleEnabled ? 1 : 0.45)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+    }
+
+    private var utilitiesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Extern muiswiel omkeren").font(.body.weight(.medium))
+                    Text("Trackpad blijft natuurlijk")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Toggle("Extern muiswiel omkeren", isOn: $model.reverseMouseScroll)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+
+            Divider()
+
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Scherm extra dimmen").font(.body.weight(.medium))
+                    Text("Donkerder dan de laagste helderheid")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("Scherm extra dimmen", isOn: $model.screenDimEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+
+            HStack(spacing: 10) {
+                Image(systemName: "sun.min")
+                    .foregroundColor(.secondary)
+                Slider(value: $model.screenDimLevel, in: 0...ScreenDimmer.maxLevel)
+                Text("\(Int(model.screenDimLevel * 100))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(.secondary)
+                    .frame(width: 34, alignment: .trailing)
+            }
+            .disabled(!model.screenDimEnabled)
+            .opacity(model.screenDimEnabled ? 1 : 0.45)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
