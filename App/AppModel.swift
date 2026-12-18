@@ -219,6 +219,23 @@ final class AppModel: ObservableObject {
             applyScrollReverser(prompt: true)
         }
     }
+    private let screenDimmer = ScreenDimmer()
+    /// Dim the screen below the hardware minimum with a software overlay (for night use).
+    @Published var screenDimEnabled = UserDefaults.standard.bool(forKey: "screenDimEnabled") {
+        didSet {
+            UserDefaults.standard.set(screenDimEnabled, forKey: "screenDimEnabled")
+            applyScreenDim()
+        }
+    }
+    /// How far to dim, 0…ScreenDimmer.maxLevel (overlay opacity). Defaults to a strong dim.
+    @Published var screenDimLevel: Double = {
+        UserDefaults.standard.object(forKey: "screenDimLevel") as? Double ?? 0.6
+    }() {
+        didSet {
+            UserDefaults.standard.set(screenDimLevel, forKey: "screenDimLevel")
+            applyScreenDim()
+        }
+    }
     @Published private(set) var preview: [[TrajectorySample]] = []
     @Published private(set) var report: FitReport?
     @Published private(set) var reportSource = ""
@@ -365,6 +382,11 @@ final class AppModel: ObservableObject {
             return
         }
         scrollReverser.start()
+    }
+
+    /// Applies the screen-dim overlay to match the settings.
+    func applyScreenDim() {
+        screenDimmer.set(active: screenDimEnabled, level: screenDimLevel)
     }
 
     func openAccessibilitySettings() {
@@ -632,6 +654,8 @@ final class AppModel: ObservableObject {
         }
         // Resume the scroll reverser if it was left on, without prompting on launch.
         applyScrollReverser(prompt: false)
+        // Restore the screen dim if it was left on.
+        applyScreenDim()
     }
 
     /// ⌃⌥⌘I: automatic movement on or off, with a sound, since the window is often hidden.

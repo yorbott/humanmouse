@@ -61,6 +61,25 @@ struct SettingsView: View {
                           isOn: $model.reverseMouseScroll)
             }
 
+            SettingsSection("Scherm",
+                            footer: "Dimt met een zwarte laag over het scherm, veel verder dan de dimste helderheid van je laptop — voor ’s nachts. Verandert de echte helderheid niet.") {
+                ToggleRow("Extra dimmen",
+                          subtitle: "Donkerder dan de dimste stand, met een zachte laag over alles.",
+                          isOn: $model.screenDimEnabled)
+                RowDivider()
+                SettingRow("Hoe donker", subtitle: "Sleep naar rechts voor donkerder.") {
+                    HStack(spacing: 8) {
+                        Slider(value: $model.screenDimLevel, in: 0...ScreenDimmer.maxLevel)
+                            .frame(width: 160)
+                        Text("\(Int(model.screenDimLevel / ScreenDimmer.maxLevel * 100))%")
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                    .disabled(!model.screenDimEnabled)
+                }
+            }
+
             SettingsSection("Bediening") {
                 SettingRow("Automatisch bewegen aan of uit",
                            subtitle: model.hotKeyAvailable ? "Werkt vanuit elke app." : "Deze sneltoets is al in gebruik door een andere app.",
