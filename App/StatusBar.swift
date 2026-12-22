@@ -16,6 +16,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private var shownAt: TimeInterval = 0
     private var closedAt: TimeInterval = 0
     private var isAppearing = false
+    private var holdsMenuBar = false
     /// How long a fresh panel ignores requests to close: a second, impatient click must not
     /// close what the first one just opened.
     private static let settleTime: TimeInterval = 0.2
@@ -56,6 +57,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 if let self = self, self.popover.isShown { self.sizePanel() }
             }
             .store(in: &cancellables)
+        // Quitting from the panel does not close it first: never leave the menu bar held.
+        NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+            .sink { [weak self] _ in self?.holdMenuBar(false) }
+            .store(in: &cancellables)
         // Build the panel now, so the first click does not have to wait for it.
         DispatchQueue.main.async { [weak self] in self?.sizePanel() }
     }
@@ -73,6 +78,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         sizePanel()
         isAppearing = true
         shownAt = StatusBarController.now
+        holdMenuBar(true)
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
     }
 
@@ -93,6 +99,18 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     func popoverWillClose(_ notification: Notification) {
         closedAt = StatusBarController.now
+        holdMenuBar(false)
+    }
+
+    /// Keeps the menu bar in view while the panel is open. In full screen macOS slides it away
+    /// as soon as the cursor leaves it, except while a menu is open, and it does not count a
+    /// popover as one. These are the notifications a real menu sends.
+    private func holdMenuBar(_ hold: Bool) {
+        guard hold != holdsMenuBar else { return }
+        holdsMenuBar = hold
+        let name = hold ? "beginMenuTrackingNotification" : "endMenuTrackingNotification"
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("com.apple.HIToolbox." + name), object: nil, userInfo: nil, deliverImmediately: true)
     }
 
     private func sizePanel() {

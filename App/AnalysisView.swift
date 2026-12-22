@@ -25,7 +25,11 @@ struct AnalysisView: View {
             if let report = model.report {
                 results(shown(report), original: report)
             } else if !model.isRecording {
-                emptyState
+                if model.savedMovementCount > 0 {
+                    savedState
+                } else if model.savedMovementsLoaded {
+                    emptyState
+                }
             }
         }
         .toolbar {
@@ -99,6 +103,24 @@ struct AnalysisView: View {
         }
         .padding(14)
         .card()
+    }
+
+    /// After a restart: your profile is still there, only its analysis is not on screen.
+    private var savedState: some View {
+        EmptyState(symbol: "checkmark.seal", title: "Mijn profiel is geladen",
+                   message: "Je \(model.savedMovementCount) bewaarde bewegingen staan op je Mac en blijven bij elke update bewaard. Opnieuw importeren is niet nodig."
+                       + (model.choice == .mine ? "" : " Je gebruikt nu het profiel \(model.choice.title).")) {
+            if model.choice != .mine {
+                Button("Gebruik Mijn profiel") { model.choice = .mine }
+                    .controlSize(.large)
+            }
+            Button(action: { model.analyseSaved() }) {
+                Text("Toon analyse").frame(minWidth: 100)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+        .disabled(model.isAnalysing)
     }
 
     private var emptyState: some View {

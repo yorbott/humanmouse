@@ -71,7 +71,9 @@ final class AppModel: ObservableObject {
 
     // Profile settings, each remembered. Changing one redraws the preview, wherever it was
     // changed (also from the menu bar panel).
-    @Published var choice = ProfileChoice(rawValue: UserDefaults.standard.string(forKey: "choice") ?? "") ?? .standard {
+    // Until you pick one, your own profile is the default as soon as there is one.
+    @Published var choice = ProfileChoice(rawValue: UserDefaults.standard.string(forKey: "choice") ?? "")
+        ?? (FileManager.default.fileExists(atPath: ProfileStore.personalProfileURL.path) ? .mine : .standard) {
         didSet { UserDefaults.standard.set(choice.rawValue, forKey: "choice"); settingChanged(oldValue != choice) }
     }
     @Published var speed = AppModel.storedDouble("speed", 1.0) {
@@ -216,6 +218,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var savedTrials: [Trial] = []
     /// The library built from them; profile "mine" builds its movements from it.
     @Published private(set) var personalLibrary: MotionLibrary?
+    /// The saved movements have been read (or there are none).
+    @Published private(set) var savedMovementsLoaded = false
     /// How many movements are saved for Mijn profiel.
     var savedMovementCount: Int { savedTrials.count }
     @Published private(set) var isRunning = false
@@ -408,15 +412,32 @@ final class AppModel: ObservableObject {
     // MARK: Saved movements
 
     /// Reads movements.json once, off the main thread (it can be several MB), and builds
-    /// the library from it.
+    /// the library from it. If only the learned profile is missing or damaged, it is learned
+    /// again from the movements; movements that cannot be read are reported, not ignored.
     private func loadSavedMovements() {
+        let needsProfile = personal == nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let trials = (try? TrialRecording.load(from: ProfileStore.personalRecordingURL))?.trials ?? []
+            let url = ProfileStore.personalRecordingURL
+            let recording = try? TrialRecording.load(from: url)
+            let unreadable = recording == nil && FileManager.default.fileExists(atPath: url.path)
+            let trials = recording?.trials ?? []
             let library = MotionLibrary(trials: trials)
+            var relearned: HumanProfile?
+            if needsProfile, let report = try? ProfileFitter.fit(trials) {
+                var profile = report.profile
+                recording?.habits?.apply(to: &profile)
+                try? ProfileStore.savePersonal(profile)
+                relearned = profile
+            }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.savedTrials = trials
                 self.personalLibrary = library.isUsable ? library : nil
+                self.savedMovementsLoaded = true
+                if self.personal == nil, let profile = relearned { self.personal = profile }
+                if unreadable {
+                    self.status = "Je opgeslagen bewegingen konden niet gelezen worden. Er is niets overschreven: \(url.path)"
+                }
                 if self.choice == .mine { self.regeneratePreview() }
             }
         }
@@ -1135,9 +1156,18 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Shows the analysis of everything in Mijn profiel, without importing anything again.
+    func analyseSaved() {
+        guard !isAnalysing, !savedTrials.isEmpty else { return }
+        analyse(source: "Mijn profiel: \(savedTrials.count) opgeslagen bewegingen samen", saved: true) {
+            let recording = try? TrialRecording.load(from: ProfileStore.personalRecordingURL)
+            return (recording?.trials ?? [], recording?.habits, [])
+        }
+    }
+
     /// Runs `makeTrials` and the fit in the background. `makeTrials` also returns the names
     /// of files it could not read, so the status can say so instead of only "too few".
-    private func analyse(source: String, trials makeTrials: @escaping () -> ([Trial], InputHabits?, [String])) {
+    private func analyse(source: String, saved: Bool = false, trials makeTrials: @escaping () -> ([Trial], InputHabits?, [String])) {
         isAnalysing = true
         status = "Analyseren…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1154,7 +1184,7 @@ final class AppModel: ObservableObject {
                     : " Niet te lezen (geen HumanMouse-opname of CSV met t,x,y): \(unreadable.joined(separator: ", "))."
                 switch result {
                 case .success(let report):
-                    self.setReport(report, source: source, trials: trials, habits: habits)
+                    self.setReport(report, source: source, trials: trials, habits: habits, saved: saved)
                     self.status += skipped
                 case .failure(let error):
                     if !unreadable.isEmpty && trials.isEmpty {
