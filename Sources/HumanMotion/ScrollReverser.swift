@@ -9,56 +9,30 @@ import Foundation
 /// It installs an active event tap on scroll-wheel events. A trackpad scrolls continuously
 /// (IsContinuous = 1); a wheel scrolls in notches (0), so only the notched events are inverted.
 /// The app's own posted scrolls (from the motion engine) are matched by source PID and left as is.
+///
+/// The tap source lives on the **main** run loop: the window server services an active (modifying)
+/// tap synchronously, and in practice honours the edited event only when the tap runs on the app's
+/// main loop. On a background thread the events still arrive, but the edits are ignored — which is
+/// why reversing appeared to do nothing. All access therefore happens on the main thread.
 public final class ScrollReverser {
-    private let lock = NSLock()
     private var tap: CFMachPort?
-    private var tapRunLoop: CFRunLoop?
+    private var source: CFRunLoopSource?
     private var running = false
     /// Logs the first handful of scroll events, so Console shows what the mouse actually sends.
     private var loggedEvents = 0
 
     public init() {}
 
-    public var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
+    public var isRunning: Bool { running }
 
     /// Starts intercepting scroll events. Requires Accessibility permission. Returns whether the
-    /// event tap was actually created — it waits for the background thread to report back, so a
-    /// caller learns about a failure (e.g. not trusted) instead of a silent no-op.
+    /// event tap was actually created, so a caller learns about a failure (e.g. not trusted)
+    /// instead of a silent no-op. Call on the main thread.
     @discardableResult
     public func start() -> Bool {
-        lock.lock()
-        if running { lock.unlock(); return true }
-        running = true
+        if running { return true }
         loggedEvents = 0
-        lock.unlock()
 
-        let ready = DispatchSemaphore(value: 0)
-        var created = false
-        let thread = Thread { [weak self] in
-            self?.tapLoop(report: { ok in created = ok; ready.signal() })
-        }
-        thread.name = "ScrollReverser"
-        thread.start()
-        // Tap creation is near-instant; wait briefly so start() reflects the real outcome.
-        _ = ready.wait(timeout: .now() + 2)
-        if !created {
-            lock.lock(); running = false; lock.unlock()
-        }
-        return created
-    }
-
-    public func stop() {
-        lock.lock()
-        running = false
-        let runLoop = tapRunLoop
-        tapRunLoop = nil
-        lock.unlock()
-        if let runLoop = runLoop { CFRunLoopStop(runLoop) }
-    }
-
-    private static let ownPID = Int64(getpid())
-
-    private func tapLoop(report: (Bool) -> Void) {
         let mask = CGEventMask(1) << CGEventMask(CGEventType.scrollWheel.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         let callback: CGEventTapCallBack = { _, type, event, refcon in
@@ -78,32 +52,31 @@ public final class ScrollReverser {
         }
         guard let tap = madeTap else {
             NSLog("[ScrollReverser] kon geen event-tap maken — Toegankelijkheid ontbreekt?")
-            lock.lock(); running = false; lock.unlock()
-            report(false)
-            return
+            return false
         }
-        NSLog("[ScrollReverser] tap actief (%@)",
-              location == .cgSessionEventTap ? "session" : "hid")
         let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
-        let runLoop = CFRunLoopGetCurrent()
-        CFRunLoopAddSource(runLoop, source, .commonModes)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        lock.lock()
-        let keepGoing = running
-        if keepGoing {
-            self.tap = tap
-            tapRunLoop = runLoop
-        }
-        lock.unlock()
-        report(true)
-        if keepGoing { CFRunLoopRun() }
-        CGEvent.tapEnable(tap: tap, enable: false)
-        CFRunLoopRemoveSource(runLoop, source, .commonModes)
-        CFMachPortInvalidate(tap)
-        lock.lock()
-        self.tap = nil
-        lock.unlock()
+        self.tap = tap
+        self.source = source
+        running = true
+        NSLog("[ScrollReverser] tap actief (%@) op hoofd-runloop",
+              location == .cgSessionEventTap ? "session" : "hid")
+        return true
     }
+
+    /// Stops intercepting. Call on the main thread.
+    public func stop() {
+        guard running else { return }
+        running = false
+        if let tap = tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let source = source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap = tap { CFMachPortInvalidate(tap) }
+        tap = nil
+        source = nil
+    }
+
+    private static let ownPID = Int64(getpid())
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent> {
         switch type {
@@ -127,9 +100,6 @@ public final class ScrollReverser {
             return Unmanaged.passUnretained(event)
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             // macOS can disable a slow or busy tap; bring it straight back.
-            lock.lock()
-            let tap = self.tap
-            lock.unlock()
             if let tap = tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
         default:
@@ -143,15 +113,12 @@ public final class ScrollReverser {
     /// — so we can see the inversion really lands in the event. Decisive for debugging.
     private func logSample(_ event: CGEvent, continuous: Int64, pid: Int64,
                            before: Double, after: Double, note: String) {
-        lock.lock()
-        let n = loggedEvents
-        if n < 12 { loggedEvents = n + 1 }
-        lock.unlock()
-        guard n < 12 else { return }
+        guard loggedEvents < 12 else { return }
+        loggedEvents += 1
         let phase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
         let momentum = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
         NSLog("[ScrollReverser] scroll #%lld %@ continuous=%lld phase=%lld momentum=%lld pid=%lld delta %.3f->%.3f (eigen pid=%lld)",
-              Int64(n + 1), note, continuous, phase, momentum, pid, before, after, ScrollReverser.ownPID)
+              Int64(loggedEvents), note, continuous, phase, momentum, pid, before, after, ScrollReverser.ownPID)
     }
 
     /// Negates every scroll axis so the wheel scrolls the other way, across the line, pixel and
