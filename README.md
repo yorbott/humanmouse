@@ -147,7 +147,7 @@ Open daarna de app en geef opnieuw toestemming.
 
 ### Menubalk en automatisch bewegen
 
-Rechtsboven in de menubalk, naast het Bedieningspaneel, staat een HumanMouse-icoon. Een klik opent een klein paneel met een grote start/stop-knop, een schakelaar voor automatisch bewegen met de wachttijd in minuten, een profielkeuze en een knop om het venster weer te openen. Dat werkt ook als het venster dicht is.
+Rechtsboven in de menubalk, naast het Bedieningspaneel, staat een HumanMouse-icoon. Een klik opent een klein paneel met een schakelaar voor automatisch bewegen met de wachttijd in minuten, het omkeren van een extern muiswiel, extra dimmen van het scherm, een profielkeuze en een knop om het venster weer te openen. Dat werkt ook als het venster dicht is.
 
 Apps van anderen kunnen niets toevoegen aan het Bedieningspaneel zelf. Dat kan pas vanaf macOS 26, via een widget-extensie die je met de volledige Xcode bouwt en ondertekent. Daarom zit de snelle toegang in de menubalk.
 

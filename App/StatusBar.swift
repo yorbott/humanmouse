@@ -5,11 +5,20 @@ import SwiftUI
 /// Icon in the menu bar (top right, next to Control Center). A click opens a small panel
 /// with the quick actions. Third-party apps cannot add modules to Control Center itself
 /// before macOS 26, so this is the place for quick access.
-final class StatusBarController: NSObject {
+final class StatusBarController: NSObject, NSPopoverDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let popover = NSPopover()
     private weak var model: AppModel?
     private var cancellables = Set<AnyCancellable>()
+    private var iconName = ""
+
+    /// When the panel last appeared and went away, on the clock of NSEvent.timestamp.
+    private var shownAt: TimeInterval = 0
+    private var closedAt: TimeInterval = 0
+    /// How long a fresh panel ignores requests to close: a second, impatient click must not
+    /// close what the first one just opened.
+    private static let settleTime: TimeInterval = 0.3
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     init(model: AppModel) {
         self.model = model
@@ -20,11 +29,13 @@ final class StatusBarController: NSObject {
             .environmentObject(model.updater)
         popover.contentViewController = NSHostingController(rootView: panel)
         popover.behavior = .transient  // closes when you click elsewhere
-        popover.animates = true
+        popover.animates = false       // there at once, like the system's own menus
+        popover.delegate = self
 
         if let button = item.button {
             button.target = self
             button.action = #selector(togglePanel(_:))
+            button.sendAction(on: .leftMouseDown)  // on the press, not on the release
         }
         updateIcon()
         model.objectWillChange
@@ -33,6 +44,17 @@ final class StatusBarController: NSObject {
                 DispatchQueue.main.async { self?.updateIcon() }
             }
             .store(in: &cancellables)
+        // These add or remove rows, so an open panel has to change size with them.
+        Publishers.Merge3(model.$trusted.removeDuplicates().map { _ in () },
+                          model.$isRunning.removeDuplicates().map { _ in () },
+                          model.updater.$state.map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                if let self = self, self.popover.isShown { self.sizePanel() }
+            }
+            .store(in: &cancellables)
+        // Build the panel now, so the first click does not have to wait for it.
+        DispatchQueue.main.async { [weak self] in self?.sizePanel() }
     }
 
     @objc private func togglePanel(_ sender: NSStatusBarButton) {
@@ -40,21 +62,43 @@ final class StatusBarController: NSObject {
             popover.performClose(sender)
             return
         }
-        model?.refreshTrust()
-        if let view = popover.contentViewController?.view {
-            view.layoutSubtreeIfNeeded()
-            popover.contentSize = view.fittingSize
-        }
+        // A click outside the panel closes it, and the icon counts as outside: do not let the
+        // very click that closed the panel open it again.
+        let clickedAt = NSApp.currentEvent?.timestamp ?? StatusBarController.now
+        guard clickedAt > closedAt else { return }
+
+        sizePanel()
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
+        shownAt = StatusBarController.now
+        // Asking macOS about the permission can take a moment: show the panel first.
+        DispatchQueue.main.async { [weak self] in self?.model?.refreshTrust() }
+    }
+
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        StatusBarController.now > shownAt + StatusBarController.settleTime
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        closedAt = StatusBarController.now
+    }
+
+    private func sizePanel() {
+        guard let view = popover.contentViewController?.view else { return }
+        view.layoutSubtreeIfNeeded()
+        let size = view.fittingSize
+        if popover.contentSize != size { popover.contentSize = size }
     }
 
     private func updateIcon() {
         guard let model = model, let button = item.button else { return }
         let name = model.isRunning ? "cursorarrow.motionlines.click" : "cursorarrow.motionlines"
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "HumanMouse")
-        image?.isTemplate = true
-        button.image = image
+        if name != iconName {
+            iconName = name
+            let image = NSImage(systemSymbolName: name, accessibilityDescription: "HumanMouse")
+            image?.isTemplate = true
+            button.image = image
+        }
         button.appearsDisabled = !model.isRunning && !model.idleEnabled
         button.toolTip = model.isRunning ? "HumanMouse: \(model.status)"
             : model.idleEnabled ? "HumanMouse: wacht op inactiviteit (\(Int(model.idleMinutes)) min)"

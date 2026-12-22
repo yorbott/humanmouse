@@ -369,7 +369,9 @@ final class AppModel: ObservableObject {
     // MARK: Permission
 
     func refreshTrust(prompt: Bool = false) {
-        trusted = MacMouseDriver.isTrusted(prompt: prompt)
+        let now = MacMouseDriver.isTrusted(prompt: prompt)
+        // Publishing redraws every view, so only do it when something changed.
+        if now != trusted { trusted = now }
         // Permission is often granted after launch (every ad-hoc build loses it): start the
         // reverser then too, or the switch would read "on" while nothing is reversed.
         if trusted, reverseMouseScroll, !scrollReverser.isRunning { startScrollReverser() }
