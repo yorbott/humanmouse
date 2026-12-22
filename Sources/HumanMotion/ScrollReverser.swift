@@ -14,8 +14,8 @@ public final class ScrollReverser {
     private var tap: CFMachPort?
     private var tapRunLoop: CFRunLoop?
     private var running = false
-    /// Logs the first scroll event once, so Console shows what the mouse actually sends.
-    private var didLogFirstEvent = false
+    /// Logs the first handful of scroll events, so Console shows what the mouse actually sends.
+    private var loggedEvents = 0
 
     public init() {}
 
@@ -29,7 +29,7 @@ public final class ScrollReverser {
         lock.lock()
         if running { lock.unlock(); return true }
         running = true
-        didLogFirstEvent = false
+        loggedEvents = 0
         lock.unlock()
 
         let ready = DispatchSemaphore(value: 0)
@@ -110,7 +110,7 @@ public final class ScrollReverser {
         case .scrollWheel:
             let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous)
             let pid = event.getIntegerValueField(.eventSourceUnixProcessID)
-            logFirstEvent(continuous: continuous, pid: pid)
+            logSample(event, continuous: continuous, pid: pid)
             // Leave the trackpad / Magic Mouse (continuous) untouched; only flip a notched wheel.
             guard continuous == 0 else { return Unmanaged.passUnretained(event) }
             // Never flip the app's own posted scrolls (the motion engine) — only real hardware.
@@ -129,16 +129,20 @@ public final class ScrollReverser {
         }
     }
 
-    /// Logs the first scroll event's key fields once, so Console shows whether the mouse is seen as
-    /// continuous (and would be skipped) and whether the event is our own — decisive for debugging.
-    private func logFirstEvent(continuous: Int64, pid: Int64) {
+    /// Logs the first handful of scroll events, so Console shows whether the mouse is seen as
+    /// continuous (and would be skipped), what scroll/momentum phase it carries (a trackpad has
+    /// phases, a wheel does not) and whether the event is our own — decisive for debugging.
+    private func logSample(_ event: CGEvent, continuous: Int64, pid: Int64) {
         lock.lock()
-        let shouldLog = !didLogFirstEvent
-        didLogFirstEvent = true
+        let n = loggedEvents
+        if n < 12 { loggedEvents = n + 1 }
         lock.unlock()
-        guard shouldLog else { return }
-        NSLog("[ScrollReverser] eerste scroll: continuous=%lld pid=%lld (eigen pid=%lld)",
-              continuous, pid, ScrollReverser.ownPID)
+        guard n < 12 else { return }
+        let phase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
+        let momentum = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
+        let delta = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
+        NSLog("[ScrollReverser] scroll #%lld continuous=%lld phase=%lld momentum=%lld pid=%lld delta=%.3f (eigen pid=%lld)",
+              Int64(n + 1), continuous, phase, momentum, pid, delta, ScrollReverser.ownPID)
     }
 
     /// Negates every scroll axis so the wheel scrolls the other way, across the line, pixel and
