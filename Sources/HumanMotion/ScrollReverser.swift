@@ -14,23 +14,37 @@ public final class ScrollReverser {
     private var tap: CFMachPort?
     private var tapRunLoop: CFRunLoop?
     private var running = false
+    /// Logs the first scroll event once, so Console shows what the mouse actually sends.
+    private var didLogFirstEvent = false
 
     public init() {}
 
     public var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
 
-    /// Starts intercepting scroll events. Requires Accessibility permission; returns false if the
-    /// tap could not be created (e.g. not yet trusted), leaving the reverser off.
+    /// Starts intercepting scroll events. Requires Accessibility permission. Returns whether the
+    /// event tap was actually created — it waits for the background thread to report back, so a
+    /// caller learns about a failure (e.g. not trusted) instead of a silent no-op.
     @discardableResult
     public func start() -> Bool {
         lock.lock()
         if running { lock.unlock(); return true }
         running = true
+        didLogFirstEvent = false
         lock.unlock()
-        let thread = Thread { [weak self] in self?.tapLoop() }
+
+        let ready = DispatchSemaphore(value: 0)
+        var created = false
+        let thread = Thread { [weak self] in
+            self?.tapLoop(report: { ok in created = ok; ready.signal() })
+        }
         thread.name = "ScrollReverser"
         thread.start()
-        return true
+        // Tap creation is near-instant; wait briefly so start() reflects the real outcome.
+        _ = ready.wait(timeout: .now() + 2)
+        if !created {
+            lock.lock(); running = false; lock.unlock()
+        }
+        return created
     }
 
     public func stop() {
@@ -44,18 +58,32 @@ public final class ScrollReverser {
 
     private static let ownPID = Int64(getpid())
 
-    private func tapLoop() {
+    private func tapLoop(report: (Bool) -> Void) {
         let mask = CGEventMask(1) << CGEventMask(CGEventType.scrollWheel.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                          options: .defaultTap, eventsOfInterest: mask,
-                                          callback: { _, type, event, refcon in
+        let callback: CGEventTapCallBack = { _, type, event, refcon in
             guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
             return Unmanaged<ScrollReverser>.fromOpaque(refcon).takeUnretainedValue().handle(type, event)
-        }, userInfo: refcon) else {
+        }
+        // The session tap is the usual place; fall back to the HID tap if that one is refused.
+        var location: CGEventTapLocation = .cgSessionEventTap
+        var madeTap = CGEvent.tapCreate(tap: location, place: .headInsertEventTap,
+                                        options: .defaultTap, eventsOfInterest: mask,
+                                        callback: callback, userInfo: refcon)
+        if madeTap == nil {
+            location = .cghidEventTap
+            madeTap = CGEvent.tapCreate(tap: location, place: .headInsertEventTap,
+                                        options: .defaultTap, eventsOfInterest: mask,
+                                        callback: callback, userInfo: refcon)
+        }
+        guard let tap = madeTap else {
+            NSLog("[ScrollReverser] kon geen event-tap maken — Toegankelijkheid ontbreekt?")
             lock.lock(); running = false; lock.unlock()
+            report(false)
             return
         }
+        NSLog("[ScrollReverser] tap actief (%@)",
+              location == .cgSessionEventTap ? "session" : "hid")
         let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
         let runLoop = CFRunLoopGetCurrent()
         CFRunLoopAddSource(runLoop, source, .commonModes)
@@ -67,6 +95,7 @@ public final class ScrollReverser {
             tapRunLoop = runLoop
         }
         lock.unlock()
+        report(true)
         if keepGoing { CFRunLoopRun() }
         CGEvent.tapEnable(tap: tap, enable: false)
         CFRunLoopRemoveSource(runLoop, source, .commonModes)
@@ -79,14 +108,13 @@ public final class ScrollReverser {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent> {
         switch type {
         case .scrollWheel:
+            let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous)
+            let pid = event.getIntegerValueField(.eventSourceUnixProcessID)
+            logFirstEvent(continuous: continuous, pid: pid)
             // Leave the trackpad / Magic Mouse (continuous) untouched; only flip a notched wheel.
-            guard event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0 else {
-                return Unmanaged.passUnretained(event)
-            }
+            guard continuous == 0 else { return Unmanaged.passUnretained(event) }
             // Never flip the app's own posted scrolls (the motion engine) — only real hardware.
-            guard event.getIntegerValueField(.eventSourceUnixProcessID) != ScrollReverser.ownPID else {
-                return Unmanaged.passUnretained(event)
-            }
+            guard pid != ScrollReverser.ownPID else { return Unmanaged.passUnretained(event) }
             invert(event)
             return Unmanaged.passUnretained(event)
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
@@ -99,6 +127,18 @@ public final class ScrollReverser {
         default:
             return Unmanaged.passUnretained(event)
         }
+    }
+
+    /// Logs the first scroll event's key fields once, so Console shows whether the mouse is seen as
+    /// continuous (and would be skipped) and whether the event is our own — decisive for debugging.
+    private func logFirstEvent(continuous: Int64, pid: Int64) {
+        lock.lock()
+        let shouldLog = !didLogFirstEvent
+        didLogFirstEvent = true
+        lock.unlock()
+        guard shouldLog else { return }
+        NSLog("[ScrollReverser] eerste scroll: continuous=%lld pid=%lld (eigen pid=%lld)",
+              continuous, pid, ScrollReverser.ownPID)
     }
 
     /// Negates every scroll axis so the wheel scrolls the other way, across the line, pixel and

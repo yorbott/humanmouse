@@ -381,7 +381,11 @@ final class AppModel: ObservableObject {
             status = "Scroll omkeren heeft Toegankelijkheid nodig."
             return
         }
-        scrollReverser.start()
+        if scrollReverser.start() {
+            status = "Extern muiswiel wordt omgekeerd."
+        } else {
+            status = "Scroll omkeren kon niet starten — geef Toegankelijkheid en zet opnieuw aan."
+        }
     }
 
     /// Applies the screen-dim overlay to match the settings.
