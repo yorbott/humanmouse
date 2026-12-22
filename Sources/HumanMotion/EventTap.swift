@@ -71,8 +71,12 @@ final class HandWatch {
     private let lock = NSLock()
     private var detector = HandDetector()
     private var tap: EventTap?
+    private let armedAt: UInt64
 
-    init?() {
+    /// `grace`: seconds in which the hand may still come to rest. You often start a movement by
+    /// clicking a button, and the mouse is then still in your moving hand.
+    init?(grace: Double = 1) {
+        armedAt = DispatchTime.now().uptimeNanoseconds + UInt64(grace * 1e9)
         let own = Int64(getpid())
         tap = EventTap([.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged],
                        place: .tailAppendEventTap, options: .listenOnly, name: "HandWatch") { [weak self] _, event in
@@ -84,8 +88,10 @@ final class HandWatch {
     }
 
     private func moved(by distance: Int64) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard now >= armedAt else { return }
         lock.lock()
-        detector.moved(by: Double(distance), at: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
+        detector.moved(by: Double(distance), at: Double(now) / 1e9)
         lock.unlock()
     }
 

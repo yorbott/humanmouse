@@ -48,7 +48,7 @@ final class ScreenWatchTests: XCTestCase {
     /// The driver must recognise its own movements, or it would stop itself at once.
     func testOwnMovementsDoNotCountAsTheUser() throws {
         try XCTSkipUnless(MacMouseDriver.isTrusted(prompt: false), "needs Accessibility permission")
-        let watch = try XCTUnwrap(HandWatch())
+        let watch = try XCTUnwrap(HandWatch(grace: 0))
         let driver = MacMouseDriver()
         let start = driver.syncCursor()
         let session = MotionSession(profile: .standard, seed: 1)
