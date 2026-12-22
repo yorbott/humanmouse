@@ -30,19 +30,31 @@ final class ScreenWatchTests: XCTestCase {
 
     /// `caffeinate -d` asks for the same thing as a playing video.
     func testNoticesAnotherAppKeepingTheDisplayOn() throws {
-        let before = ScreenWatch.otherAppKeepsDisplayOn()
+        // Compared by process: something else may be keeping this Mac's display on already.
         let own = ScreenWatch.keepAwake()
-        XCTAssertEqual(ScreenWatch.otherAppKeepsDisplayOn(), before, "our own request must not count")
+        XCTAssertTrue(ScreenWatch.displayKeepers().contains(getpid()))
         ScreenWatch.allowRest(own)
 
         let video = Process()
         video.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
         video.arguments = ["-d", "-t", "20"]
         try video.run()
-        defer { video.terminate() }
-        let deadline = Date().addingTimeInterval(5)
-        while !ScreenWatch.otherAppKeepsDisplayOn() && Date() < deadline { usleep(50_000) }
+        let pid = video.processIdentifier
+        XCTAssertTrue(waitUntil { ScreenWatch.displayKeepers().contains(pid) })
         XCTAssertTrue(ScreenWatch.otherAppKeepsDisplayOn())
+        print("display kept on by \(ScreenWatch.displayKeepers()), video is \(pid)")
+        video.terminate()
+        video.waitUntilExit()
+        XCTAssertTrue(waitUntil { !ScreenWatch.displayKeepers().contains(pid) })
+    }
+
+    private func waitUntil(_ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if condition() { return true }
+            usleep(50_000)
+        }
+        return condition()
     }
 
     /// The driver must recognise its own movements, or it would stop itself at once.

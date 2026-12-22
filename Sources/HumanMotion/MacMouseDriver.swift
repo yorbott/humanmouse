@@ -463,17 +463,22 @@ public final class ScreenWatch {
     /// Another app keeps the display on, as video players, browsers and video calls do while
     /// something plays.
     public static func otherAppKeepsDisplayOn() -> Bool {
+        !displayKeepers().subtracting([getpid()]).isEmpty
+    }
+
+    /// The processes that asked macOS to keep the display on.
+    static func displayKeepers() -> Set<Int32> {
         var result: Unmanaged<CFDictionary>?
         guard IOPMCopyAssertionsByProcess(&result) == kIOReturnSuccess,
-              let byProcess = result?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
-        let own = getpid()
-        return byProcess.contains { pid, assertions in
-            pid.int32Value != own && assertions.contains { assertion in
+              let byProcess = result?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return [] }
+        let keepers = byProcess.filter { _, assertions in
+            assertions.contains { assertion in
                 let type = assertion["AssertType"] as? String
                 let level = (assertion["AssertLevel"] as? NSNumber)?.intValue ?? 0
                 return level > 0 && (type == "PreventUserIdleDisplaySleep" || type == "NoDisplaySleepAssertion")
             }
         }
+        return Set(keepers.keys.map { $0.int32Value })
     }
 
     /// Seconds of inactivity after which macOS turns the display off or starts the screen
