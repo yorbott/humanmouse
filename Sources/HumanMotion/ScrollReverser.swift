@@ -15,8 +15,12 @@ public final class ScrollReverser {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var running = false
-    /// Logs the first handful of scroll events, so Console shows what the mouse actually sends.
-    private var loggedEvents = 0
+    /// Diagnostic only: a listen-only tap behind ours, showing what other apps really receive.
+    private var arrivalTap: CFMachPort?
+    private var arrivalSource: CFRunLoopSource?
+    private var loggedWheel = 0
+    private var loggedContinuous = 0
+    private var loggedArrivals = 0
 
     public init() {}
 
@@ -28,7 +32,9 @@ public final class ScrollReverser {
     @discardableResult
     public func start() -> Bool {
         if running { return true }
-        loggedEvents = 0
+        loggedWheel = 0
+        loggedContinuous = 0
+        loggedArrivals = 0
 
         let mask = CGEventMask(1) << CGEventMask(CGEventType.scrollWheel.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
@@ -48,7 +54,7 @@ public final class ScrollReverser {
                                         callback: callback, userInfo: refcon)
         }
         guard let tap = madeTap else {
-            NSLog("[ScrollReverser] kon geen event-tap maken — Toegankelijkheid ontbreekt?")
+            ScrollReverser.log("kon geen event-tap maken")
             return false
         }
         let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
@@ -57,8 +63,8 @@ public final class ScrollReverser {
         self.tap = tap
         self.source = source
         running = true
-        NSLog("[ScrollReverser] tap actief (%@) op hoofd-runloop",
-              location == .cgSessionEventTap ? "session" : "hid")
+        ScrollReverser.log("tap actief (\(location == .cgSessionEventTap ? "session" : "hid"))")
+        startArrivalTap(mask: mask)
         return true
     }
 
@@ -71,6 +77,11 @@ public final class ScrollReverser {
         if let tap = tap { CFMachPortInvalidate(tap) }
         tap = nil
         source = nil
+        if let source = arrivalSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap = arrivalTap { CFMachPortInvalidate(tap) }
+        arrivalTap = nil
+        arrivalSource = nil
+        ScrollReverser.log("gestopt")
     }
 
     private static let ownPID = Int64(getpid())
@@ -78,25 +89,28 @@ public final class ScrollReverser {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent> {
         switch type {
         case .scrollWheel:
-            let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous)
-            let pid = event.getIntegerValueField(.eventSourceUnixProcessID)
-            let before = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
             // Leave the trackpad / Magic Mouse (continuous) untouched; only flip a notched wheel.
-            guard continuous == 0 else {
-                logSample(event, continuous: continuous, pid: pid, before: before, after: before, note: "overgeslagen: continu")
+            guard event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0 else {
+                if loggedContinuous < 4 {
+                    loggedContinuous += 1
+                    ScrollReverser.log("trackpad, ongemoeid: \(ScrollReverser.describe(event))")
+                }
                 return Unmanaged.passUnretained(event)
             }
             // Never flip the app's own posted scrolls (the motion engine) — only real hardware.
-            guard pid != ScrollReverser.ownPID else {
-                logSample(event, continuous: continuous, pid: pid, before: before, after: before, note: "overgeslagen: eigen")
+            guard event.getIntegerValueField(.eventSourceUnixProcessID) != ScrollReverser.ownPID else {
                 return Unmanaged.passUnretained(event)
             }
+            let before = ScrollReverser.describe(event)
             ScrollReverser.invert(event)
-            let after = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
-            logSample(event, continuous: continuous, pid: pid, before: before, after: after, note: "omgekeerd")
+            if loggedWheel < 12 {
+                loggedWheel += 1
+                ScrollReverser.log("muiswiel: \(before) -> \(ScrollReverser.describe(event))")
+            }
             return Unmanaged.passUnretained(event)
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             // macOS can disable a slow or busy tap; bring it straight back.
+            ScrollReverser.log("tap door macOS uitgezet, weer aangezet")
             if let tap = tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
         default:
@@ -104,18 +118,49 @@ public final class ScrollReverser {
         }
     }
 
-    /// Logs the first handful of scroll events, so Console shows whether the mouse is seen as
-    /// continuous (and would be skipped), what scroll/momentum phase it carries (a trackpad has
-    /// phases, a wheel does not), whether it is our own, and the delta before and after we flip it
-    /// — so we can see the inversion really lands in the event. Decisive for debugging.
-    private func logSample(_ event: CGEvent, continuous: Int64, pid: Int64,
-                           before: Double, after: Double, note: String) {
-        guard loggedEvents < 12 else { return }
-        loggedEvents += 1
-        let phase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
-        let momentum = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
-        NSLog("[ScrollReverser] scroll #%lld %@ continuous=%lld phase=%lld momentum=%lld pid=%lld delta %.3f->%.3f (eigen pid=%lld)",
-              Int64(loggedEvents), note, continuous, phase, momentum, pid, before, after, ScrollReverser.ownPID)
+    // MARK: Diagnostics
+
+    private func startArrivalTap(mask: CGEventMask) {
+        let callback: CGEventTapCallBack = { _, type, event, refcon in
+            if type == .scrollWheel, let refcon = refcon {
+                Unmanaged<ScrollReverser>.fromOpaque(refcon).takeUnretainedValue().logArrival(event)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+        guard let tap = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap,
+                                          options: .listenOnly, eventsOfInterest: mask, callback: callback,
+                                          userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
+            ScrollReverser.log("geen meeluister-tap")
+            return
+        }
+        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        arrivalTap = tap
+        arrivalSource = source
+    }
+
+    private func logArrival(_ event: CGEvent) {
+        guard loggedArrivals < 12, event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0 else { return }
+        loggedArrivals += 1
+        ScrollReverser.log("   komt aan bij apps: \(ScrollReverser.describe(event))")
+    }
+
+    private static func describe(_ event: CGEvent) -> String {
+        let line = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+        let point = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+        let fixed = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
+        return "regel=\(line) pixel=\(point) fixed=\(String(format: "%.3f", fixed))"
+    }
+
+    /// Where the diagnostics go; rewritten on every launch.
+    public static let logURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/HumanMouse-scroll.log")
+    private static var logText = ""
+
+    /// Appends a line to the diagnostics file. Call on the main thread.
+    public static func log(_ message: String) {
+        logText += "\(Date()) \(message)\n"
+        try? logText.write(to: logURL, atomically: true, encoding: .utf8)
     }
 
     /// Negates every scroll axis so the wheel scrolls the other way, across the line, pixel and

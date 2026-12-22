@@ -370,17 +370,24 @@ final class AppModel: ObservableObject {
 
     func refreshTrust(prompt: Bool = false) {
         trusted = MacMouseDriver.isTrusted(prompt: prompt)
+        // Permission is often granted after launch (every ad-hoc build loses it): start the
+        // reverser then too, or the switch would read "on" while nothing is reversed.
+        if trusted, reverseMouseScroll, !scrollReverser.isRunning { startScrollReverser() }
     }
 
     /// Starts or stops the scroll-wheel reverser to match the setting. Intercepting events needs
     /// Accessibility permission, so when turning it on we check (and optionally prompt for) trust.
     func applyScrollReverser(prompt: Bool) {
         guard reverseMouseScroll else { scrollReverser.stop(); return }
-        refreshTrust(prompt: prompt)
-        guard trusted else {
-            status = "Scroll omkeren heeft Toegankelijkheid nodig."
-            return
-        }
+        refreshTrust(prompt: prompt)  // starts the reverser when permission is there
+        let info = Bundle.main.infoDictionary
+        let natural = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool
+        ScrollReverser.log("build=\(info?["HMSourceCommit"] as? String ?? "?") toestemming=\(trusted) "
+            + "natuurlijk scrollen=\(natural.map { "\($0)" } ?? "standaard (aan)") actief=\(scrollReverser.isRunning)")
+        if !trusted { status = "Scroll omkeren heeft Toegankelijkheid nodig." }
+    }
+
+    private func startScrollReverser() {
         if scrollReverser.start() {
             status = "Extern muiswiel wordt omgekeerd."
         } else {
