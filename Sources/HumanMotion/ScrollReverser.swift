@@ -110,12 +110,20 @@ public final class ScrollReverser {
         case .scrollWheel:
             let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous)
             let pid = event.getIntegerValueField(.eventSourceUnixProcessID)
-            logSample(event, continuous: continuous, pid: pid)
+            let before = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
             // Leave the trackpad / Magic Mouse (continuous) untouched; only flip a notched wheel.
-            guard continuous == 0 else { return Unmanaged.passUnretained(event) }
+            guard continuous == 0 else {
+                logSample(event, continuous: continuous, pid: pid, before: before, after: before, note: "overgeslagen: continu")
+                return Unmanaged.passUnretained(event)
+            }
             // Never flip the app's own posted scrolls (the motion engine) — only real hardware.
-            guard pid != ScrollReverser.ownPID else { return Unmanaged.passUnretained(event) }
+            guard pid != ScrollReverser.ownPID else {
+                logSample(event, continuous: continuous, pid: pid, before: before, after: before, note: "overgeslagen: eigen")
+                return Unmanaged.passUnretained(event)
+            }
             invert(event)
+            let after = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
+            logSample(event, continuous: continuous, pid: pid, before: before, after: after, note: "omgekeerd")
             return Unmanaged.passUnretained(event)
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             // macOS can disable a slow or busy tap; bring it straight back.
@@ -131,8 +139,10 @@ public final class ScrollReverser {
 
     /// Logs the first handful of scroll events, so Console shows whether the mouse is seen as
     /// continuous (and would be skipped), what scroll/momentum phase it carries (a trackpad has
-    /// phases, a wheel does not) and whether the event is our own — decisive for debugging.
-    private func logSample(_ event: CGEvent, continuous: Int64, pid: Int64) {
+    /// phases, a wheel does not), whether it is our own, and the delta before and after we flip it
+    /// — so we can see the inversion really lands in the event. Decisive for debugging.
+    private func logSample(_ event: CGEvent, continuous: Int64, pid: Int64,
+                           before: Double, after: Double, note: String) {
         lock.lock()
         let n = loggedEvents
         if n < 12 { loggedEvents = n + 1 }
@@ -140,9 +150,8 @@ public final class ScrollReverser {
         guard n < 12 else { return }
         let phase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
         let momentum = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
-        let delta = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
-        NSLog("[ScrollReverser] scroll #%lld continuous=%lld phase=%lld momentum=%lld pid=%lld delta=%.3f (eigen pid=%lld)",
-              Int64(n + 1), continuous, phase, momentum, pid, delta, ScrollReverser.ownPID)
+        NSLog("[ScrollReverser] scroll #%lld %@ continuous=%lld phase=%lld momentum=%lld pid=%lld delta %.3f->%.3f (eigen pid=%lld)",
+              Int64(n + 1), note, continuous, phase, momentum, pid, before, after, ScrollReverser.ownPID)
     }
 
     /// Negates every scroll axis so the wheel scrolls the other way, across the line, pixel and
