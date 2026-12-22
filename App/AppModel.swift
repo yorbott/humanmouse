@@ -422,13 +422,12 @@ final class AppModel: ObservableObject {
             let unreadable = recording == nil && FileManager.default.fileExists(atPath: url.path)
             let trials = recording?.trials ?? []
             let library = MotionLibrary(trials: trials)
-            var relearned: HumanProfile?
-            if needsProfile, let report = try? ProfileFitter.fit(trials) {
-                var profile = report.profile
+            let relearned: HumanProfile? = {
+                guard needsProfile, var profile = try? ProfileFitter.fit(trials).profile else { return nil }
                 recording?.habits?.apply(to: &profile)
                 try? ProfileStore.savePersonal(profile)
-                relearned = profile
-            }
+                return profile
+            }()
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.savedTrials = trials
