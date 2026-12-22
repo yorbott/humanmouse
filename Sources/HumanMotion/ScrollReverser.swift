@@ -10,10 +10,7 @@ import Foundation
 /// (IsContinuous = 1); a wheel scrolls in notches (0), so only the notched events are inverted.
 /// The app's own posted scrolls (from the motion engine) are matched by source PID and left as is.
 ///
-/// The tap source lives on the **main** run loop: the window server services an active (modifying)
-/// tap synchronously, and in practice honours the edited event only when the tap runs on the app's
-/// main loop. On a background thread the events still arrive, but the edits are ignored — which is
-/// why reversing appeared to do nothing. All access therefore happens on the main thread.
+/// The tap runs on the main run loop, so all access happens on the main thread.
 public final class ScrollReverser {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -94,7 +91,7 @@ public final class ScrollReverser {
                 logSample(event, continuous: continuous, pid: pid, before: before, after: before, note: "overgeslagen: eigen")
                 return Unmanaged.passUnretained(event)
             }
-            invert(event)
+            ScrollReverser.invert(event)
             let after = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
             logSample(event, continuous: continuous, pid: pid, before: before, after: after, note: "omgekeerd")
             return Unmanaged.passUnretained(event)
@@ -123,17 +120,22 @@ public final class ScrollReverser {
 
     /// Negates every scroll axis so the wheel scrolls the other way, across the line, pixel and
     /// fixed-point representations apps may read.
-    private func invert(_ event: CGEvent) {
-        let intAxes: [CGEventField] = [.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
-                                       .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2]
-        for field in intAxes {
-            let v = event.getIntegerValueField(field)
-            if v != 0 { event.setIntegerValueField(field, value: -v) }
-        }
-        let fixedAxes: [CGEventField] = [.scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2]
-        for field in fixedAxes {
-            let v = event.getDoubleValueField(field)
-            if v != 0 { event.setDoubleValueField(field, value: -v) }
+    ///
+    /// Read everything before writing anything, and write the line delta first: setting it makes
+    /// macOS recompute the pixel and fixed-point deltas of that axis. Reading those afterwards
+    /// yields already-negated values, and negating them again cancels the whole inversion.
+    static func invert(_ event: CGEvent) {
+        let axes: [(line: CGEventField, point: CGEventField, fixed: CGEventField)] = [
+            (.scrollWheelEventDeltaAxis1, .scrollWheelEventPointDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1),
+            (.scrollWheelEventDeltaAxis2, .scrollWheelEventPointDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2),
+        ]
+        for axis in axes {
+            let line = event.getIntegerValueField(axis.line)
+            let point = event.getIntegerValueField(axis.point)
+            let fixed = event.getDoubleValueField(axis.fixed)
+            event.setIntegerValueField(axis.line, value: -line)
+            event.setIntegerValueField(axis.point, value: -point)
+            event.setDoubleValueField(axis.fixed, value: -fixed)
         }
     }
 }
