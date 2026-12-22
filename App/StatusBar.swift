@@ -27,6 +27,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
         let panel = MenuBarPanel(close: { [weak self] in self?.popover.performClose(nil) })
             .environmentObject(model)
+            .environmentObject(model.statusLine)
             .environmentObject(model.updater)
             .environmentObject(model.screenDimmer)
         popover.contentViewController = NSHostingController(rootView: panel)
@@ -40,7 +41,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             button.sendAction(on: .leftMouseDown)  // on the press, not on the release
         }
         updateIcon()
-        model.objectWillChange
+        model.objectWillChange.merge(with: model.statusLine.objectWillChange)
             .sink { [weak self] _ in
                 // objectWillChange fires before the change: read the new state afterwards.
                 DispatchQueue.main.async { self?.updateIcon() }
@@ -120,6 +121,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 /// The panel that opens from the menu bar icon.
 struct MenuBarPanel: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var statusLine: StatusLine
     @EnvironmentObject var dimmer: ScreenDimmer
     var close: () -> Void
 
@@ -342,7 +344,7 @@ struct MenuBarPanel: View {
     }
 
     private var stateText: String {
-        if model.isRunning { return model.idleActive ? "Beweegt automatisch" : model.status }
+        if model.isRunning { return model.idleActive ? "Beweegt automatisch" : statusLine.text }
         if model.idleEnabled { return "Wacht op \(Int(model.idleMinutes)) min inactiviteit" }
         return "Klaar"
     }

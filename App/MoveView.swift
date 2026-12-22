@@ -26,7 +26,7 @@ struct MoveView: View {
         }
         // The model redraws the preview itself when a setting changes (also from the menu bar).
         .onAppear {
-            if model.preview.isEmpty { model.regeneratePreview() }
+            if model.preview.lines.isEmpty { model.regeneratePreview() }
         }
     }
 
@@ -35,11 +35,7 @@ struct MoveView: View {
     private var hero: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                TrajectoryPlot(
-                    series: model.preview.map { PlotSeries(samples: $0, color: .accentColor) },
-                    targetCenter: AppModel.previewTarget,
-                    targetWidth: model.targetWidth)
-                    .equatable()
+                PreviewPlot(targetWidth: model.targetWidth)
                     .frame(height: 230)
                 Button(action: { withAnimation(.easeInOut(duration: 0.25)) { model.regeneratePreview() } }) {
                     Image(systemName: "arrow.clockwise")
@@ -266,5 +262,19 @@ struct MoveView: View {
             RowDivider()
             ToggleRow("Stop zodra ik zelf de muis beweeg", isOn: $model.guardEnabled)
         }
+    }
+}
+
+/// The example movements: a view of its own, so new ones redraw only the plot.
+private struct PreviewPlot: View {
+    @EnvironmentObject var preview: PreviewModel
+    var targetWidth: Double
+
+    var body: some View {
+        TrajectoryPlot(
+            series: preview.lines.map { PlotSeries(samples: $0, color: .accentColor) },
+            targetCenter: AppModel.previewTarget,
+            targetWidth: targetWidth)
+            .equatable()
     }
 }

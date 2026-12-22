@@ -52,6 +52,19 @@ final class StopFlag {
     }
 }
 
+/// The line that says what HumanMouse is doing. Apart from AppModel, because it changes with
+/// every movement of a demo and every second of a recording: only the views that show it
+/// refresh then, not the whole window.
+final class StatusLine: ObservableObject {
+    @Published var text = "Klaar"
+}
+
+/// The example movements on Bewegen, apart from AppModel for the same reason: dragging a
+/// slider makes many of them a second.
+final class PreviewModel: ObservableObject {
+    @Published var lines: [[TrajectorySample]] = []
+}
+
 final class AppModel: ObservableObject {
     // Navigation
     @Published var section: SidebarSection? = .move
@@ -208,7 +221,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var isRecording = false
     @Published private(set) var isAnalysing = false
-    @Published var status = "Klaar"
+    let statusLine = StatusLine()
+    /// Shorthand for the status line. Views that show it observe `statusLine` instead.
+    var status: String {
+        get { statusLine.text }
+        set { statusLine.text = newValue }
+    }
     @Published private(set) var trusted = MacMouseDriver.isTrusted(prompt: false)
     private let scrollReverser = ScrollReverser()
     /// Flip the external mouse wheel to traditional scrolling while the trackpad keeps macOS's
@@ -221,7 +239,7 @@ final class AppModel: ObservableObject {
     }
     /// Dims the screen below the hardware minimum (for night use).
     let screenDimmer = ScreenDimmer()
-    @Published private(set) var preview: [[TrajectorySample]] = []
+    let preview = PreviewModel()
     @Published private(set) var report: FitReport?
     @Published private(set) var reportSource = ""
     /// The movements behind the current report, for "Exporteer opname…".
@@ -252,7 +270,9 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(compareReuseReference, forKey: "compareReuseReference") }
     }
     /// Whether a saved human reference recording (with enough movements) exists to reuse.
-    var compareReferenceAvailable: Bool { (AppModel.savedReferenceTrials()?.count ?? 0) >= 5 }
+    /// Kept up to date by refreshCompareReference(): finding out means reading the whole
+    /// recording from disk, which must never happen while drawing.
+    @Published private(set) var compareReferenceAvailable = false
     @Published private(set) var comparePhase: ComparePhase = .idle
     /// A comparison is in progress (not idle, finished or failed).
     var compareIsRunning: Bool {
@@ -307,6 +327,7 @@ final class AppModel: ObservableObject {
         }
         updateIdleWatcher()
         loadSavedMovements()
+        refreshCompareReference()
         // Keep the login item pointing at this copy of the app, wherever it is now.
         if startAtLogin { try? LoginItem.write() }
     }
@@ -431,7 +452,7 @@ final class AppModel: ObservableObject {
             }
             DispatchQueue.main.async {
                 guard ticketBox.isLatest(ticket) else { return }
-                self?.preview = lines
+                self?.preview.lines = lines
             }
         }
     }
@@ -798,6 +819,7 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self = self, self.comparePhase == .recordingSelf else { return }
                 self.compareHumanURL = url
+                self.refreshCompareReference()
                 if trials.count < 5 {
                     self.comparePhase = .failed("Te weinig eigen bewegingen opgenomen (\(trials.count)). Beweeg de hele tijd door en probeer het opnieuw.")
                     return
@@ -1042,6 +1064,13 @@ final class AppModel: ObservableObject {
             at: compareDirectory(), includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.lastPathComponent.hasSuffix("-mens.json") }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }.first
+    }
+
+    private func refreshCompareReference() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let available = (AppModel.savedReferenceTrials()?.count ?? 0) >= 5
+            DispatchQueue.main.async { self?.compareReferenceAvailable = available }
+        }
     }
 
     static func savedReferenceTrials() -> [Trial]? {

@@ -91,10 +91,7 @@ struct AnalysisView: View {
             RecordingDot()
             VStack(alignment: .leading, spacing: 2) {
                 Text("Vrije opname loopt").font(.headline)
-                Text(model.status)
-                    .font(.callout)
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
+                RecordingStatus()
             }
             Spacer()
             Button("Stop en analyseer") { model.finishFreeRecording() }
@@ -424,6 +421,18 @@ struct AnalysisView: View {
         if panel.runModal() == .OK, let url = panel.url {
             model.exportProfile(to: url)
         }
+    }
+}
+
+/// The countdown of a recording: a view of its own, so only this text refreshes every second.
+private struct RecordingStatus: View {
+    @EnvironmentObject var statusLine: StatusLine
+
+    var body: some View {
+        Text(statusLine.text)
+            .font(.callout)
+            .foregroundColor(.secondary)
+            .monospacedDigit()
     }
 }
 

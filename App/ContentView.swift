@@ -129,7 +129,9 @@ struct Page<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                // Lazy: sections below the edge are built when you scroll to them, so opening
+                // a page and redrawing the window only cost what is in view.
+                LazyVStack(alignment: .leading, spacing: 24) {
                     content
                 }
                 .frame(maxWidth: Design.contentWidth, alignment: .leading)

@@ -19,6 +19,8 @@ struct HumanMouseApp: App {
         WindowGroup("HumanMouse") {
             ContentView()
                 .environmentObject(model)
+                .environmentObject(model.statusLine)
+                .environmentObject(model.preview)
                 .environmentObject(calibration)
                 .environmentObject(blindTest)
                 .environmentObject(model.updater)

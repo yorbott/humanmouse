@@ -293,6 +293,7 @@ struct PermissionBanner: View {
 /// The strip at the bottom of each page: what HumanMouse is doing, and Stop.
 struct StatusBar: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var statusLine: StatusLine
 
     private var busy: Bool { model.isRunning || model.isAnalysing || model.isRecording }
 
@@ -305,12 +306,12 @@ struct StatusBar: View {
                     .foregroundColor(model.idleEnabled ? .indigo : .secondary)
                     .font(.callout)
             }
-            Text(model.status)
+            Text(statusLine.text)
                 .font(.callout)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .help(model.status)
+                .help(statusLine.text)
             Spacer()
             if model.isRunning {
                 Button(action: { model.stop() }) {
