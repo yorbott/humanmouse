@@ -45,6 +45,17 @@ final class ScrollReverserTests: XCTestCase {
         assertInverts(event)
     }
 
+    /// Every scroll on the Mac waits for this, so it must stay far below one frame (8 ms at 120 Hz).
+    func testInvertIsFast() throws {
+        let event = try wheelEvent(lines: 1)
+        let rounds = 10_000
+        let start = DispatchTime.now().uptimeNanoseconds
+        for _ in 0..<rounds { ScrollReverser.invert(event) }
+        let microseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / Double(rounds) / 1000
+        print("invert: \(microseconds) microseconds per event")
+        XCTAssertLessThan(microseconds, 100)
+    }
+
     /// Why invert() reads all fields first: writing the line delta rewrites the other two.
     func testSettingLineDeltaRewritesTheOtherDeltas() throws {
         let event = try wheelEvent(lines: 3)

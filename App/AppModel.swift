@@ -380,10 +380,6 @@ final class AppModel: ObservableObject {
     func applyScrollReverser(prompt: Bool) {
         guard reverseMouseScroll else { scrollReverser.stop(); return }
         refreshTrust(prompt: prompt)  // starts the reverser when permission is there
-        let info = Bundle.main.infoDictionary
-        let natural = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool
-        ScrollReverser.log("build=\(info?["HMSourceCommit"] as? String ?? "?") toestemming=\(trusted) "
-            + "natuurlijk scrollen=\(natural.map { "\($0)" } ?? "standaard (aan)") actief=\(scrollReverser.isRunning)")
         if !trusted { status = "Scroll omkeren heeft Toegankelijkheid nodig." }
     }
 
