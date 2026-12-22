@@ -65,6 +65,7 @@ struct HumanMouseApp: App {
         Settings {
             SettingsView()
                 .environmentObject(model)
+                .environmentObject(model.screenDimmer)
                 .environmentObject(model.updater)
         }
     }

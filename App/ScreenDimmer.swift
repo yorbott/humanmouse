@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreGraphics
 
 /// Dims every display far below the hardware's dimmest backlight by lowering the display's
@@ -13,9 +14,26 @@ import CoreGraphics
 ///
 /// Because it drives the same display gamma that Night Shift / f.lux use, it does not combine
 /// with those: whichever ran last wins.
-final class ScreenDimmer {
-    private var active = false
-    private var level = 0.0
+///
+/// It publishes its own settings instead of going through AppModel: every step of the slider
+/// would otherwise refresh the whole main window as well.
+final class ScreenDimmer: ObservableObject {
+    @Published var enabled = UserDefaults.standard.bool(forKey: "screenDimEnabled") {
+        didSet {
+            UserDefaults.standard.set(enabled, forKey: "screenDimEnabled")
+            apply()
+        }
+    }
+    /// How far to dim, 0…maxLevel. Defaults to a strong dim.
+    @Published var level: Double = {
+        min(max(UserDefaults.standard.object(forKey: "screenDimLevel") as? Double ?? 0.6, 0), ScreenDimmer.maxLevel)
+    }() {
+        didSet {
+            UserDefaults.standard.set(level, forKey: "screenDimLevel")
+            apply()
+        }
+    }
+
     private var dimming = false
     private var screenObserver: NSObjectProtocol?
     private var quitObserver: NSObjectProtocol?
@@ -24,15 +42,10 @@ final class ScreenDimmer {
     /// turn it off again).
     static let maxLevel = 0.92
 
-    /// Applies the dim: scales every display's output down by `level` (0…maxLevel) when `active`.
-    func set(active: Bool, level: Double) {
-        self.active = active
-        self.level = min(max(level, 0), ScreenDimmer.maxLevel)
-        apply()
-    }
-
-    private func apply() {
-        guard active, level > 0.001 else { restore(); return }
+    /// Scales every display's output down by `level` when enabled, and restores it when not.
+    /// Runs by itself when a setting changes; call it once at launch to resume.
+    func apply() {
+        guard enabled, level > 0.001 else { restore(); return }
         applyGamma()
         installObservers()
     }
@@ -72,7 +85,7 @@ final class ScreenDimmer {
             screenObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification,
                 object: nil, queue: .main) { [weak self] _ in
-                    guard let self = self, self.active, self.level > 0.001 else { return }
+                    guard let self = self, self.enabled, self.level > 0.001 else { return }
                     self.applyGamma()
                 }
         }

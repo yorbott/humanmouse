@@ -339,13 +339,14 @@ struct PlotBackground: ViewModifier {
 }
 
 /// A set of samples drawn in one colour.
-struct PlotSeries {
+struct PlotSeries: Equatable {
     var samples: [TrajectorySample]
     var color: Color
 }
 
 /// Draws trajectories scaled to fit, one dot per mouse report (wider spacing = faster).
-struct TrajectoryPlot: View {
+/// Use with `.equatable()`: it is redrawn only when the data changes, not on every model update.
+struct TrajectoryPlot: View, Equatable {
     var series: [PlotSeries]
     var targetCenter: Vec2? = nil
     var targetWidth: Double = 0
@@ -389,11 +390,12 @@ struct TrajectoryPlot: View {
                 for p in s.samples.dropFirst() { path.addLine(to: map(p.position)) }
                 context.stroke(path, with: .color(s.color.opacity(0.55)), lineWidth: 1.2)
                 if showDots {
+                    var dots = Path()  // one fill for all of them: far cheaper than one each
                     for p in s.samples {
                         let q = map(p.position)
-                        let dot = CGRect(x: Double(q.x) - 1.3, y: Double(q.y) - 1.3, width: 2.6, height: 2.6)
-                        context.fill(Path(ellipseIn: dot), with: .color(s.color))
+                        dots.addEllipse(in: CGRect(x: Double(q.x) - 1.3, y: Double(q.y) - 1.3, width: 2.6, height: 2.6))
                     }
+                    context.fill(dots, with: .color(s.color))
                 }
             }
         }

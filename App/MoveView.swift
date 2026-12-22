@@ -39,6 +39,7 @@ struct MoveView: View {
                     series: model.preview.map { PlotSeries(samples: $0, color: .accentColor) },
                     targetCenter: AppModel.previewTarget,
                     targetWidth: model.targetWidth)
+                    .equatable()
                     .frame(height: 230)
                 Button(action: { withAnimation(.easeInOut(duration: 0.25)) { model.regeneratePreview() } }) {
                     Image(systemName: "arrow.clockwise")

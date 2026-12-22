@@ -15,9 +15,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     /// When the panel last appeared and went away, on the clock of NSEvent.timestamp.
     private var shownAt: TimeInterval = 0
     private var closedAt: TimeInterval = 0
+    private var isAppearing = false
     /// How long a fresh panel ignores requests to close: a second, impatient click must not
     /// close what the first one just opened.
-    private static let settleTime: TimeInterval = 0.3
+    private static let settleTime: TimeInterval = 0.2
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     init(model: AppModel) {
@@ -27,9 +28,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let panel = MenuBarPanel(close: { [weak self] in self?.popover.performClose(nil) })
             .environmentObject(model)
             .environmentObject(model.updater)
+            .environmentObject(model.screenDimmer)
         popover.contentViewController = NSHostingController(rootView: panel)
         popover.behavior = .transient  // closes when you click elsewhere
-        popover.animates = false       // there at once, like the system's own menus
+        popover.animates = true
         popover.delegate = self
 
         if let button = item.button {
@@ -68,18 +70,27 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         guard clickedAt > closedAt else { return }
 
         sizePanel()
-        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        isAppearing = true
         shownAt = StatusBarController.now
-        // Asking macOS about the permission can take a moment: show the panel first.
-        DispatchQueue.main.async { [weak self] in self?.model?.refreshTrust() }
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+    }
+
+    /// The panel is fully on screen. Only now take the keyboard focus and check the permission:
+    /// losing the focus makes macOS redraw the whole main window when that is open, which would
+    /// otherwise hold up the panel and its animation.
+    func popoverDidShow(_ notification: Notification) {
+        isAppearing = false
+        shownAt = StatusBarController.now
+        popover.contentViewController?.view.window?.makeKey()
+        model?.refreshTrust()
     }
 
     func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        StatusBarController.now > shownAt + StatusBarController.settleTime
+        // The 2 s is a safety net, so the panel can never get stuck open.
+        StatusBarController.now > shownAt + (isAppearing ? 2 : StatusBarController.settleTime)
     }
 
-    func popoverDidClose(_ notification: Notification) {
+    func popoverWillClose(_ notification: Notification) {
         closedAt = StatusBarController.now
     }
 
@@ -109,6 +120,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 /// The panel that opens from the menu bar icon.
 struct MenuBarPanel: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var dimmer: ScreenDimmer
     var close: () -> Void
 
     private static let delays = [1, 2, 5, 10, 15, 30]
@@ -287,7 +299,7 @@ struct MenuBarPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Toggle("Scherm extra dimmen", isOn: $model.screenDimEnabled)
+                Toggle("Scherm extra dimmen", isOn: $dimmer.enabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
@@ -295,14 +307,14 @@ struct MenuBarPanel: View {
             HStack(spacing: 10) {
                 Image(systemName: "sun.min")
                     .foregroundColor(.secondary)
-                Slider(value: $model.screenDimLevel, in: 0...ScreenDimmer.maxLevel)
-                Text("\(Int(model.screenDimLevel * 100))%")
+                Slider(value: $dimmer.level, in: 0...ScreenDimmer.maxLevel)
+                Text("\(Int(dimmer.level * 100))%")
                     .font(.caption.monospacedDigit())
                     .foregroundColor(.secondary)
                     .frame(width: 34, alignment: .trailing)
             }
-            .disabled(!model.screenDimEnabled)
-            .opacity(model.screenDimEnabled ? 1 : 0.45)
+            .disabled(!dimmer.enabled)
+            .opacity(dimmer.enabled ? 1 : 0.45)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))

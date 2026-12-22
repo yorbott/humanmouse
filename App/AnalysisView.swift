@@ -261,6 +261,7 @@ struct AnalysisView: View {
                                      PlotSeries(samples: pair.real.samples, color: realColor)],
                             targetCenter: pair.real.target,
                             targetWidth: pair.real.width)
+                            .equatable()
                             .frame(height: 150)
                     }
                 }

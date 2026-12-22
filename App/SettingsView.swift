@@ -3,6 +3,7 @@ import SwiftUI
 /// HumanMouse › Instellingen… (⌘,): app-wide choices that are not about one movement.
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var dimmer: ScreenDimmer
 
     var body: some View {
         TabView {
@@ -62,21 +63,21 @@ struct SettingsView: View {
             }
 
             SettingsSection("Scherm",
-                            footer: "Dimt met een zwarte laag over het scherm, veel verder dan de dimste helderheid van je laptop — voor ’s nachts. Verandert de echte helderheid niet.") {
+                            footer: "Maakt het beeld zelf donkerder, veel verder dan de dimste helderheid van je laptop — voor ’s nachts. Werkt ook bij video op volledig scherm, maar niet samen met Night Shift.") {
                 ToggleRow("Extra dimmen",
-                          subtitle: "Donkerder dan de dimste stand, met een zachte laag over alles.",
-                          isOn: $model.screenDimEnabled)
+                          subtitle: "Donkerder dan de dimste stand van je laptop.",
+                          isOn: $dimmer.enabled)
                 RowDivider()
                 SettingRow("Hoe donker", subtitle: "Sleep naar rechts voor donkerder.") {
                     HStack(spacing: 8) {
-                        Slider(value: $model.screenDimLevel, in: 0...ScreenDimmer.maxLevel)
+                        Slider(value: $dimmer.level, in: 0...ScreenDimmer.maxLevel)
                             .frame(width: 160)
-                        Text("\(Int(model.screenDimLevel / ScreenDimmer.maxLevel * 100))%")
+                        Text("\(Int(dimmer.level / ScreenDimmer.maxLevel * 100))%")
                             .monospacedDigit()
                             .foregroundColor(.secondary)
                             .frame(width: 38, alignment: .trailing)
                     }
-                    .disabled(!model.screenDimEnabled)
+                    .disabled(!dimmer.enabled)
                 }
             }
 
