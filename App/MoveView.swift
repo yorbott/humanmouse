@@ -2,27 +2,26 @@ import SwiftUI
 
 struct MoveView: View {
     @EnvironmentObject var model: AppModel
+    @AppStorage("showRandomness") private var showRandomness = false
+    @State private var confirmClicks = false
 
     var body: some View {
         Page("Bewegen", subtitle: "Beweeg de cursor zoals een mens") {
             if !model.trusted {
                 PermissionBanner()
             }
-            hero
-            profileSection
-            randomnessSection
             idleSection
             behaviourSection
+            profileSection
+            hero
+            randomnessSection
             pointSection
         }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: { model.isRunning ? model.stop() : model.runDemo() }) {
-                    Label(model.isRunning ? "Stop" : "Start demo", systemImage: model.isRunning ? "stop.fill" : "play.fill")
-                }
-                .help(model.isRunning ? "Stop (Esc)" : "Start een demo met \(model.demoCount) bewegingen (⌘R)")
-                .disabled(!model.trusted && !model.isRunning)
-            }
+        .alert("Echt laten klikken?", isPresented: $confirmClicks) {
+            Button("Zet aan") { withAnimation(.easeInOut(duration: 0.2)) { model.allowClicks = true } }
+            Button("Annuleer", role: .cancel) {}
+        } message: {
+            Text("HumanMouse klikt dan echt op wat er toevallig onder de cursor staat, ook als je weg bent. Een klik kan iets openen, versturen of sluiten. De menubalk en het Dock worden overgeslagen.")
         }
         // The model redraws the preview itself when a setting changes (also from the menu bar).
         .onAppear {
@@ -125,45 +124,60 @@ struct MoveView: View {
 
     // MARK: Randomness
 
+    /// Folded away: few people need these, and the defaults are good.
     private var randomnessSection: some View {
         SettingsSection("Willekeur",
-                        footer: "Het voorbeeld hierboven toont vijf momenten met deze instellingen. De doelgroottes gelden voor de demo en voor automatisch bewegen.",
-                        trailing: AnyView(
+                        footer: showRandomness ? "Het voorbeeld hierboven toont vijf momenten met deze instellingen." : nil,
+                        trailing: showRandomness ? AnyView(
                             Button("Standaard") { withAnimation { model.resetRandomness() } }
                                 .disabled(model.randomnessIsDefault)
-                                .help("Zet alle schuifregelaars voor willekeur terug"))) {
-            ToggleRow("Langzaam schommelen",
-                      subtitle: "Tempo en nauwkeurigheid dwalen rond de ingestelde waarden, zoals aandacht en vermoeidheid wisselen.",
-                      isOn: $model.slowVariation.animation(.easeInOut(duration: 0.2)))
-            Group {
-                RowDivider()
-                SliderRow(title: "Tempo", value: $model.tempoDrift, range: 0...0.6,
-                          display: MoveView.plusMinus,
-                          help: "Hoe ver het tempo van de ingestelde waarde afdwaalt (typisch, soms tot drie keer zo ver)")
-                RowDivider()
-                SliderRow(title: "Doelgrootte", value: $model.sizeDrift, range: 0...1,
-                          display: MoveView.plusMinus,
-                          help: "Hoe ver de nauwkeurigheid afdwaalt: een groter doel betekent slordiger mikken")
-                RowDivider()
-                SliderRow(title: "Verandert over", value: $model.driftSeconds, range: 5...300,
-                          display: { "\(Int($0.rounded())) s" },
-                          help: "Hoe lang het duurt voor het tempo merkbaar anders is; de doelgrootte neemt twee keer zo lang")
-                RowDivider()
-                SliderRow(title: "Grilligheid", value: $model.driftRestless, range: 0...1.5,
-                          display: { $0 < 0.01 ? "gelijkmatig" : String(format: "%.1f–%.1f×", exp(-$0), exp($0)) },
-                          help: "Hoe sterk het tempo van die verandering zelf wisselt: rustige stukken en onrustige momenten")
+                                .help("Zet alle schuifregelaars voor willekeur terug")) : nil) {
+            SettingRow("Hoeveel alles varieert",
+                       subtitle: model.randomnessIsDefault && model.slowVariation ? "Staat op de standaardwaarden." : "Door jou aangepast.") {
+                Button(showRandomness ? "Verberg" : "Pas aan") {
+                    withAnimation(.easeInOut(duration: 0.2)) { showRandomness.toggle() }
+                }
             }
-            .disabled(!model.slowVariation)
-            .opacity(model.slowVariation ? 1 : 0.5)
-            RowDivider()
-            SliderRow(title: "Tempo per beweging", value: $model.moveTempoSpread, range: 0...0.5,
-                      display: { $0 < 0.005 ? "uit" : MoveView.plusMinus($0) },
-                      help: "Extra verschil in tempo van de ene beweging op de andere, bovenop het schommelen")
-            RowDivider()
-            SliderRow(title: "Spreiding doelgrootte", value: $model.widthSpread, range: 1...12,
-                      display: { _ in "\(Int(model.wanderWidths.lowerBound))–\(Int(model.wanderWidths.upperBound)) pt" },
-                      help: "Van het kleinste tot het grootste doel bij de demo en automatisch bewegen, rond de ingestelde doelgrootte")
+            if showRandomness {
+                RowDivider()
+                randomnessRows
+            }
         }
+    }
+
+    @ViewBuilder
+    private var randomnessRows: some View {
+        ToggleRow("Langzaam schommelen",
+                  subtitle: "Tempo en nauwkeurigheid dwalen rond de ingestelde waarden, zoals aandacht en vermoeidheid wisselen.",
+                  isOn: $model.slowVariation.animation(.easeInOut(duration: 0.2)))
+        Group {
+            RowDivider()
+            SliderRow(title: "Tempo", value: $model.tempoDrift, range: 0...0.6,
+                      display: MoveView.plusMinus,
+                      help: "Hoe ver het tempo van de ingestelde waarde afdwaalt (typisch, soms tot drie keer zo ver)")
+            RowDivider()
+            SliderRow(title: "Doelgrootte", value: $model.sizeDrift, range: 0...1,
+                      display: MoveView.plusMinus,
+                      help: "Hoe ver de nauwkeurigheid afdwaalt: een groter doel betekent slordiger mikken")
+            RowDivider()
+            SliderRow(title: "Verandert over", value: $model.driftSeconds, range: 5...300,
+                      display: { "\(Int($0.rounded())) s" },
+                      help: "Hoe lang het duurt voor het tempo merkbaar anders is; de doelgrootte neemt twee keer zo lang")
+            RowDivider()
+            SliderRow(title: "Grilligheid", value: $model.driftRestless, range: 0...1.5,
+                      display: { $0 < 0.01 ? "gelijkmatig" : String(format: "%.1f–%.1f×", exp(-$0), exp($0)) },
+                      help: "Hoe sterk het tempo van die verandering zelf wisselt: rustige stukken en onrustige momenten")
+        }
+        .disabled(!model.slowVariation)
+        .opacity(model.slowVariation ? 1 : 0.5)
+        RowDivider()
+        SliderRow(title: "Tempo per beweging", value: $model.moveTempoSpread, range: 0...0.5,
+                  display: { $0 < 0.005 ? "uit" : MoveView.plusMinus($0) },
+                  help: "Extra verschil in tempo van de ene beweging op de andere, bovenop het schommelen")
+        RowDivider()
+        SliderRow(title: "Spreiding doelgrootte", value: $model.widthSpread, range: 1...12,
+                  display: { _ in "\(Int(model.wanderWidths.lowerBound))–\(Int(model.wanderWidths.upperBound)) pt" },
+                  help: "Van het kleinste tot het grootste doel bij de demo en automatisch bewegen, rond de ingestelde doelgrootte")
     }
 
     /// A log-scale spread as a percentage, e.g. 0.12 → ±13%.
@@ -189,7 +203,7 @@ struct MoveView: View {
                         footer: "Beweegt af en toe zoals iemand achter de computer, over al je schermen. Stopt zodra je de muis of het toetsenbord aanraakt, en blijft werken als het venster dicht is.",
                         trailing: model.idleActive ? AnyView(StatusPill(text: "Nu actief", color: .green)) : nil) {
             SettingRow("Beweeg als ik niet actief ben",
-                       subtitle: model.hotKeyAvailable ? "Aan of uit vanuit elke app met \(HotKey.display)." : nil) {
+                       subtitle: model.hotKeyAvailable ? "Aan of uit vanuit elke app met \(HotKey.Key.idle.display)." : nil) {
                 Toggle("Beweeg als ik niet actief ben", isOn: $model.idleEnabled.animation(.easeInOut(duration: 0.2)))
                     .labelsHidden()
                     .toggleStyle(.switch)
@@ -202,10 +216,10 @@ struct MoveView: View {
             }
             .disabled(!model.idleEnabled)
             RowDivider()
-            ToggleRow("Doorgaan tijdens sluimer",
+            ToggleRow("Scherm wakker houden",
                       subtitle: model.keepAwake
-                          ? "Houdt je scherm aan: geen sluimer en geen schermbeveiliging, ook niet tijdens de wachttijd. Je Mac vergrendelt dan ook niet vanzelf."
-                          : "Stopt als je scherm zou gaan sluimeren, zodat dat gewoon kan gebeuren.",
+                          ? "Geen sluimer en geen schermbeveiliging, ook niet tijdens de wachttijd. Je Mac vergrendelt dan ook niet vanzelf."
+                          : "Stopt met bewegen als je scherm zou gaan sluimeren, zodat dat gewoon kan gebeuren.",
                       isOn: $model.keepAwake)
                 .disabled(!model.idleEnabled)
         }
@@ -222,12 +236,21 @@ struct MoveView: View {
                           ? "Klikt echt op wat er onder de cursor staat. Nooit bij de menubalk of het Dock en nooit dubbel; een rechtermuismenu wordt ver weg weer gesloten."
                           : "Meestal links, soms rechts.",
                       subtitleColor: model.allowClicks ? .orange : .secondary,
-                      isOn: $model.allowClicks.animation(.easeInOut(duration: 0.2)))
+                      isOn: allowClicksBinding)
             RowDivider()
             ToggleRow("Scrollwielknop vasthouden", subtitle: "Soms slepen met de middelste knop, zoals in een node graph.", isOn: $model.allowMiddleDrag)
             RowDivider()
             ToggleRow("Scrollen", subtitle: "Af en toe een paar tikken van het scrollwiel.", isOn: $model.allowScroll)
         }
+    }
+
+    /// Turning it on asks first; turning it off does not.
+    private var allowClicksBinding: Binding<Bool> {
+        Binding(
+            get: { model.allowClicks },
+            set: { on in
+                if on { confirmClicks = true } else { withAnimation(.easeInOut(duration: 0.2)) { model.allowClicks = false } }
+            })
     }
 
     // MARK: Move to a point

@@ -48,6 +48,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 DispatchQueue.main.async { self?.updateIcon() }
             }
             .store(in: &cancellables)
+        model.screenDimmer.$enabled
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateIcon() }
+            .store(in: &cancellables)
         // These add or remove rows, so an open panel has to change size with them.
         Publishers.Merge3(model.$trusted.removeDuplicates().map { _ in () },
                           model.$isRunning.removeDuplicates().map { _ in () },
@@ -129,10 +133,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             image?.isTemplate = true
             button.image = image
         }
-        button.appearsDisabled = !model.isRunning && !model.idleEnabled
-        button.toolTip = model.isRunning ? "HumanMouse: \(model.status)"
-            : model.idleEnabled ? "HumanMouse: wacht op inactiviteit (\(Int(model.idleMinutes)) min)"
-            : "HumanMouse"
+        let active = model.activeFeatures
+        button.appearsDisabled = !model.isRunning && active.isEmpty
+        button.toolTip = "HumanMouse: " + (model.isRunning ? model.status
+            : active.isEmpty ? "alles staat uit" : active.joined(separator: ", "))
     }
 }
 
@@ -154,7 +158,7 @@ struct MenuBarPanel: View {
             }
 
             if model.isRunning {
-                startStopButton
+                stopButton
             }
 
             idleCard
@@ -229,7 +233,7 @@ struct MenuBarPanel: View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundColor(.orange)
-            Text("Nog geen toestemming om de muis te bewegen.")
+            Text("Nog geen toestemming voor de muis.")
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -240,20 +244,16 @@ struct MenuBarPanel: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
     }
 
-    private var startStopButton: some View {
-        Button(action: { model.isRunning ? model.stop() : model.runDemo() }) {
-            HStack {
-                Image(systemName: model.isRunning ? "stop.fill" : "play.fill")
-                Text(model.isRunning ? "Stop" : "Start demo")
-                    .fontWeight(.semibold)
-            }
-            .frame(maxWidth: .infinity)
+    private var stopButton: some View {
+        Button(action: { model.stop() }) {
+            Label("Stop", systemImage: "stop.fill")
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
-        .tint(model.isRunning ? .red : .accentColor)
+        .tint(.red)
         .keyboardShortcut(.defaultAction)
-        .disabled(!model.trusted && !model.isRunning)
     }
 
     private var idleCard: some View {
@@ -265,7 +265,7 @@ struct MenuBarPanel: View {
                         Text("Bij inactiviteit")
                             .font(.caption)
                             .foregroundColor(.secondary)
-                        if model.hotKeyAvailable { KeyCaps(keys: HotKey.display) }
+                        if model.hotKeyAvailable { KeyCaps(keys: HotKey.Key.idle.display) }
                     }
                 }
                 Spacer()
@@ -285,6 +285,17 @@ struct MenuBarPanel: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
+
+                HStack {
+                    Text("Scherm wakker houden").font(.callout)
+                    Spacer()
+                    Toggle("Scherm wakker houden", isOn: $model.keepAwake)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .padding(.top, 6)
+                .help("Geen sluimer en geen schermbeveiliging zolang automatisch bewegen aanstaat")
             }
             .disabled(!model.idleEnabled)
             .opacity(model.idleEnabled ? 1 : 0.45)
@@ -313,10 +324,13 @@ struct MenuBarPanel: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Scherm extra dimmen").font(.body.weight(.medium))
-                    Text("Donkerder dan de laagste helderheid")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if model.dimHotKeyAvailable {
+                        KeyCaps(keys: HotKey.Key.dim.display)
+                    } else {
+                        Text("Donkerder dan de dimste stand")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
                 Spacer()
                 Toggle("Scherm extra dimmen", isOn: $dimmer.enabled)
@@ -328,10 +342,10 @@ struct MenuBarPanel: View {
                 Image(systemName: "sun.min")
                     .foregroundColor(.secondary)
                 Slider(value: $dimmer.level, in: 0...ScreenDimmer.maxLevel)
-                Text("\(Int(dimmer.level * 100))%")
+                Text("\(dimmer.percent)%")
                     .font(.caption.monospacedDigit())
                     .foregroundColor(.secondary)
-                    .frame(width: 34, alignment: .trailing)
+                    .frame(width: 38, alignment: .trailing)
             }
             .disabled(!dimmer.enabled)
             .opacity(dimmer.enabled ? 1 : 0.45)
@@ -358,13 +372,13 @@ struct MenuBarPanel: View {
     private var stateColor: Color {
         if model.isRunning { return .green }
         if model.idleEnabled { return .indigo }
-        return .secondary
+        return model.activeFeatures.isEmpty ? .secondary : .accentColor
     }
 
     private var stateText: String {
         if model.isRunning { return model.idleActive ? "Beweegt automatisch" : statusLine.text }
-        if model.idleEnabled { return "Wacht op \(Int(model.idleMinutes)) min inactiviteit" }
-        return "Klaar"
+        let active = model.activeFeatures.joined(separator: " · ")
+        return active.isEmpty ? "Alles staat uit" : active.prefix(1).uppercased() + String(active.dropFirst())
     }
 }
 

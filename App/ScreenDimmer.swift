@@ -42,6 +42,9 @@ final class ScreenDimmer: ObservableObject {
     /// turn it off again).
     static let maxLevel = 0.92
 
+    /// The level as shown everywhere: a percentage of the darkest allowed dim.
+    var percent: Int { Int((level / ScreenDimmer.maxLevel * 100).rounded()) }
+
     /// Scales every display's output down by `level` when enabled, and restores it when not.
     /// Runs by itself when a setting changes; call it once at launch to resume.
     func apply() {

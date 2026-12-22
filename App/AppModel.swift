@@ -6,6 +6,10 @@ enum SidebarSection: Hashable {
     case move, calibrate, analyse, blindTest
 }
 
+enum SettingsTab: Hashable {
+    case general, mouseAndScreen, updates, advanced
+}
+
 enum ProfileChoice: String, CaseIterable, Identifiable {
     case standard, relaxed, precise, fast, trackpad, mine
 
@@ -227,6 +231,8 @@ final class AppModel: ObservableObject {
     /// The files in the training folder, and how many movements did not fit in the limit.
     @Published private(set) var trainingFiles: [TrainingData.File] = []
     @Published private(set) var trainingLeftOut = 0
+    /// How many movements were saved from the app itself: what "Begin opnieuw…" would erase.
+    @Published private(set) var savedInAppCount = 0
     private var isLoadingTraining = false
     /// How many movements are saved for Mijn profiel.
     var savedMovementCount: Int { savedTrials.count }
@@ -324,10 +330,14 @@ final class AppModel: ObservableObject {
     private var awakeToken: NSObjectProtocol?
     private var statusBar: StatusBarController?
     private var hotKey: HotKey?
+    private var dimHotKey: HotKey?
     /// Updates the app from the folder it was built from.
     let updater = Updater()
     /// Whether the system-wide shortcut could be registered (another app may own it).
     @Published private(set) var hotKeyAvailable = false
+    @Published private(set) var dimHotKeyAvailable = false
+    /// The tab of the settings window that is in front.
+    @Published var settingsTab = SettingsTab.general
     private var mainWindow: NSWindow?
 
     init() {
@@ -446,9 +456,12 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isLoadingTraining = false
+                // An analysis of the profile as it was before is out of date now.
+                if self.lastIsSaved, folder != learned || data.trials.count != self.savedTrials.count { self.forgetReport() }
                 self.savedTrials = data.trials
                 self.trainingFiles = data.files
                 self.trainingLeftOut = data.leftOut
+                self.savedInAppCount = data.savedCount
                 self.personalLibrary = library.isUsable ? library : nil
                 self.savedMovementsLoaded = true
                 UserDefaults.standard.set(folder, forKey: AppModel.learnedFolderKey)
@@ -737,8 +750,13 @@ final class AppModel: ObservableObject {
         if statusBar == nil { statusBar = StatusBarController(model: self) }
         updater.startAutomaticChecks()
         if hotKey == nil {
-            hotKey = HotKey { [weak self] in self?.toggleIdleFromShortcut() }
+            hotKey = HotKey(.idle) { [weak self] in self?.toggleIdleFromShortcut() }
             hotKeyAvailable = hotKey != nil
+        }
+        if dimHotKey == nil {
+            // Without a sound, unlike the other one: this is for when someone is asleep.
+            dimHotKey = HotKey(.dim) { [weak self] in self?.screenDimmer.enabled.toggle() }
+            dimHotKeyAvailable = dimHotKey != nil
         }
         // Resume the scroll reverser if it was left on, without prompting on launch.
         applyScrollReverser(prompt: false)
@@ -746,12 +764,21 @@ final class AppModel: ObservableObject {
         screenDimmer.apply()
     }
 
+    /// What is switched on and really working, in a few words, for the menu bar.
+    var activeFeatures: [String] {
+        var active: [String] = []
+        if idleEnabled { active.append("beweegt na \(Int(idleMinutes)) min inactiviteit") }
+        if reverseMouseScroll && trusted { active.append("muiswiel omgekeerd") }
+        if screenDimmer.enabled { active.append("scherm gedimd") }
+        return active
+    }
+
     /// ⌃⌥⌘I: automatic movement on or off, with a sound, since the window is often hidden.
     func toggleIdleFromShortcut() {
         // Turning it off stops automatic movement (updateIdleWatcher), not a demo you started.
         idleEnabled.toggle()
         NSSound(named: idleEnabled ? "Tink" : "Pop")?.play()
-        status = idleEnabled ? "Automatisch bewegen staat aan (\(HotKey.display))" : "Automatisch bewegen staat uit (\(HotKey.display))"
+        status = idleEnabled ? "Automatisch bewegen staat aan (\(HotKey.Key.idle.display))" : "Automatisch bewegen staat uit (\(HotKey.Key.idle.display))"
     }
 
     /// Sets the Dock icon from the bundled icon file. The Dock normally reads it from
@@ -1276,6 +1303,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func forgetReport() {
+        report = nil
+        reportSource = ""
+        lastTrials = []
+        lastHabits = nil
+        lastIsSaved = false
+    }
+
     func setReport(_ report: FitReport, source: String, trials: [Trial], habits: InputHabits? = nil, saved: Bool = false) {
         self.report = report
         reportSource = source
@@ -1317,6 +1352,7 @@ final class AppModel: ObservableObject {
                     self.savedTrials = all
                     self.trainingFiles = data.files
                     self.trainingLeftOut = data.leftOut
+                    self.savedInAppCount = data.savedCount
                     self.setReport(report, source: "Mijn profiel: \(all.count) bewegingen samen", trials: all,
                                    habits: data.habits, saved: true)
                     self.choice = .mine
@@ -1337,6 +1373,8 @@ final class AppModel: ObservableObject {
         personal = nil
         personalLibrary = nil
         savedTrials = []
+        savedInAppCount = 0
+        if lastIsSaved { forgetReport() }
         if trainingFiles.isEmpty {
             if choice == .mine { choice = .standard }
             status = "Mijn profiel en de opgeslagen bewegingen zijn gewist"

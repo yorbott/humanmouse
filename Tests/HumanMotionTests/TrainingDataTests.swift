@@ -52,6 +52,7 @@ final class TrainingDataTests: XCTestCase {
         let data = collect()
         XCTAssertEqual(starts(data), [1, 2, 3, 4, 5, 6, 7])
         XCTAssertEqual(data.files.map { $0.movements }, [4, 4, 4])
+        XCTAssertEqual(data.savedCount, 7)
         XCTAssertEqual(data.habits?.movements, 10, "the copy must not count its clicks again")
         XCTAssertEqual(data.leftOut, 0)
     }

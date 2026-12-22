@@ -4,16 +4,33 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var dimmer: ScreenDimmer
+    @EnvironmentObject var updater: Updater
 
+    // Tabs, because all of it on one page is taller than a laptop screen.
     var body: some View {
-        TabView {
-            general
+        TabView(selection: $model.settingsTab) {
+            page { general }
                 .tabItem { Label("Algemeen", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+            page { mouseAndScreen }
+                .tabItem { Label("Muis en scherm", systemImage: "computermouse") }
+                .tag(SettingsTab.mouseAndScreen)
+            page { updatesSection }
+                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
+                .tag(SettingsTab.updates)
+            page { advanced }
+                .tabItem { Label("Geavanceerd", systemImage: "slider.horizontal.3") }
+                .tag(SettingsTab.advanced)
         }
         .frame(width: 500)
+        .onAppear { model.refreshTrust() }
     }
 
-    @EnvironmentObject var updater: Updater
+    private func page<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 20) { content() }
+            .padding(20)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
     @ViewBuilder
     private var updatesSection: some View {
@@ -47,76 +64,79 @@ struct SettingsView: View {
         return " · gecontroleerd om \(f.string(from: date))"
     }
 
+    @ViewBuilder
     private var general: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            SettingsSection("Opstarten") {
-                ToggleRow("Start bij inloggen",
-                          subtitle: "Opent HumanMouse zonder venster als je inlogt; het staat dan in de menubalk.",
-                          isOn: $model.startAtLogin)
-            }
+        SettingsSection("Opstarten") {
+            ToggleRow("Start bij inloggen",
+                      subtitle: "Opent HumanMouse zonder venster als je inlogt; het staat dan in de menubalk.",
+                      isOn: $model.startAtLogin)
+        }
 
-            SettingsSection("Muis",
-                            footer: "Keert alleen een extern muiswiel om; je trackpad houdt de ‘natuurlijke’ richting van macOS. Zet macOS-scrollen op natuurlijk en zet dit aan voor normaal muiswiel-scrollen. Vereist Toegankelijkheid.") {
-                ToggleRow("Extern muiswiel omkeren",
-                          subtitle: "Muiswiel scrollt ‘normaal’, trackpad blijft ‘natuurlijk’.",
-                          isOn: $model.reverseMouseScroll)
-            }
-
-            SettingsSection("Scherm",
-                            footer: "Maakt het beeld zelf donkerder, veel verder dan de dimste helderheid van je laptop — voor ’s nachts. Werkt ook bij video op volledig scherm, maar niet samen met Night Shift.") {
-                ToggleRow("Extra dimmen",
-                          subtitle: "Donkerder dan de dimste stand van je laptop.",
-                          isOn: $dimmer.enabled)
-                RowDivider()
-                SettingRow("Hoe donker", subtitle: "Sleep naar rechts voor donkerder.") {
-                    HStack(spacing: 8) {
-                        Slider(value: $dimmer.level, in: 0...ScreenDimmer.maxLevel)
-                            .frame(width: 160)
-                        Text("\(Int(dimmer.level / ScreenDimmer.maxLevel * 100))%")
-                            .monospacedDigit()
-                            .foregroundColor(.secondary)
-                            .frame(width: 38, alignment: .trailing)
-                    }
-                    .disabled(!dimmer.enabled)
-                }
-            }
-
-            SettingsSection("Bediening") {
-                SettingRow("Automatisch bewegen aan of uit",
-                           subtitle: model.hotKeyAvailable ? "Werkt vanuit elke app." : "Deze sneltoets is al in gebruik door een andere app.",
-                           subtitleColor: model.hotKeyAvailable ? .secondary : .orange) {
-                    KeyCaps(keys: HotKey.display)
-                }
-                RowDivider()
-                SettingRow("Start demo") { KeyCaps(keys: "⌘R") }
-                RowDivider()
-                SettingRow("Stop", subtitle: "Zelf de muis bewegen stopt ook.") { KeyCaps(keys: "⎋") }
-            }
-
-            updatesSection
-
-            SettingsSection("Experimenteel",
-                            footer: "Vergelijkt je eigen muis met de bot: neemt eerst jou op, dan de bot, en draait het analysescript detect_tells.py op beide. De bot beweegt dan echt de muis en er wordt python3 aangeroepen.") {
-                ToggleRow("Vergelijk mens en bot",
-                          subtitle: "Zet een knop ‘Start vergelijking’ op het Analyse-scherm.",
-                          isOn: $model.compareEnabled)
-            }
-
-            SettingsSection("Toestemming") {
-                SettingRow("Toegankelijkheid",
-                           subtitle: model.trusted ? "HumanMouse mag de muis bewegen." : "Nodig om de muis te mogen bewegen.") {
-                    if model.trusted {
-                        StatusPill(text: "Toegestaan", color: .green)
-                    } else {
-                        Button("Open instellingen") {
-                            model.refreshTrust(prompt: true)
-                            model.openAccessibilitySettings()
-                        }
+        SettingsSection("Toestemming") {
+            SettingRow("Toegankelijkheid",
+                       subtitle: model.trusted ? "HumanMouse mag de muis bewegen en je muiswiel omkeren."
+                           : "Nodig om de muis te bewegen en je muiswiel om te keren.") {
+                if model.trusted {
+                    StatusPill(text: "Toegestaan", color: .green)
+                } else {
+                    Button("Open instellingen") {
+                        model.refreshTrust(prompt: true)
+                        model.openAccessibilitySettings()
                     }
                 }
             }
         }
-        .padding(20)
-        .onAppear { model.refreshTrust() }
+
+        SettingsSection("Sneltoetsen", footer: "De eerste twee werken vanuit elke app, de andere als HumanMouse voor je staat.") {
+            shortcutRow("Automatisch bewegen aan of uit", key: .idle, available: model.hotKeyAvailable)
+            RowDivider()
+            shortcutRow("Scherm extra dimmen aan of uit", key: .dim, available: model.dimHotKeyAvailable)
+            RowDivider()
+            SettingRow("Start demo") { KeyCaps(keys: "⌘R") }
+            RowDivider()
+            SettingRow("Stop", subtitle: "Zelf de muis bewegen stopt ook.") { KeyCaps(keys: "⎋") }
+        }
+    }
+
+    private func shortcutRow(_ title: String, key: HotKey.Key, available: Bool) -> some View {
+        SettingRow(title, subtitle: available ? nil : "Deze sneltoets is al in gebruik door een andere app.",
+                   subtitleColor: .orange) {
+            KeyCaps(keys: key.display)
+        }
+    }
+
+    @ViewBuilder
+    private var mouseAndScreen: some View {
+        SettingsSection("Muis",
+                        footer: "Handig als macOS op ‘natuurlijk’ scrollen staat: je trackpad blijft zoals hij is, en een extern muiswiel scrollt de gewone kant op. Vereist Toegankelijkheid.") {
+            ToggleRow("Extern muiswiel omkeren", isOn: $model.reverseMouseScroll)
+        }
+
+        SettingsSection("Scherm",
+                        footer: "Maakt het beeld zelf donkerder, veel verder dan de dimste stand van je laptop. Werkt ook bij video op volledig scherm, maar niet samen met Night Shift."
+                            + (model.dimHotKeyAvailable ? " Te donker om iets te zien? \(HotKey.Key.dim.display) zet het uit." : "")) {
+            ToggleRow("Scherm extra dimmen", isOn: $dimmer.enabled)
+            RowDivider()
+            SettingRow("Hoe donker") {
+                HStack(spacing: 8) {
+                    Slider(value: $dimmer.level, in: 0...ScreenDimmer.maxLevel)
+                        .frame(width: 160)
+                    Text("\(dimmer.percent)%")
+                        .monospacedDigit()
+                        .foregroundColor(.secondary)
+                        .frame(width: 44, alignment: .trailing)
+                }
+                .disabled(!dimmer.enabled)
+            }
+        }
+    }
+
+    private var advanced: some View {
+        SettingsSection("Experimenteel",
+                        footer: "Neemt eerst jou op, laat daarna de bot dezelfde bewegingen maken en vergelijkt de twee. De bot beweegt dan echt de muis. Vereist python3.") {
+            ToggleRow("Vergelijk mens en bot",
+                      subtitle: "Zet een blok ‘Vergelijk mens en bot’ onderaan Analyse.",
+                      isOn: $model.compareEnabled)
+        }
     }
 }

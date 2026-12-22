@@ -31,6 +31,7 @@ struct HumanMouseApp: App {
             SidebarCommands()
             CommandGroup(after: .appInfo) {
                 Button("Zoek naar updates…") {
+                    model.settingsTab = .updates
                     model.updater.check()
                     model.openSettings()
                 }

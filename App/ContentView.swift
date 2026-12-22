@@ -94,7 +94,7 @@ struct Sidebar: View {
                     .lineLimit(1)
             }
             if model.hotKeyAvailable {
-                KeyCaps(keys: HotKey.display)
+                KeyCaps(keys: HotKey.Key.idle.display)
                     .help("Zet automatisch bewegen aan of uit, vanuit elke app")
             }
         }
@@ -161,21 +161,21 @@ struct WelcomeView: View {
                     .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
                 Text("Welkom bij HumanMouse")
                     .font(.system(size: 26, weight: .bold))
-                Text("Muisbewegingen die niet van echt te onderscheiden zijn.")
+                Text("Je muis en je scherm, net zoals jij ze wilt.")
                     .foregroundColor(.secondary)
             }
             .padding(.top, 34)
             .padding(.bottom, 26)
 
             VStack(alignment: .leading, spacing: 18) {
-                feature("cursorarrow.motionlines", .blue, "Beweegt als een mens",
-                        "Snelheid, kleine correcties, trilling en de meetfrequentie van een echte muis.")
+                feature("moon.zzz.fill", .indigo, "Beweegt als je weg bent",
+                        "Na een paar minuten zonder muis of toetsenbord. Stopt zodra jij iets doet.")
                 feature("scope", .pink, "Leert jouw stijl",
                         "Kalibreer een paar minuten, dan bootst Mijn profiel jouw eigen bewegingen na.")
-                feature("moon.zzz.fill", .indigo, "Automatisch als je weg bent",
-                        "Na een paar minuten zonder muis of toetsenbord. Stopt zodra jij iets doet.")
+                feature("computermouse", .blue, "Muiswiel en scherm",
+                        "Een extern muiswiel de andere kant op, en je scherm donkerder dan normaal kan.")
                 feature("menubar.rectangle", .teal, "Altijd bij de hand",
-                        "Via het icoon in de menubalk, of met \(HotKey.display) vanuit elke app.")
+                        "Via het icoon in de menubalk, of met \(HotKey.Key.idle.display) vanuit elke app.")
             }
             .padding(.horizontal, 44)
 

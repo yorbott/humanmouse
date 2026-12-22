@@ -27,6 +27,8 @@ public struct TrainingData: Sendable {
     public private(set) var files: [File] = []
     /// Movements left out because there were more than `limit`.
     public private(set) var leftOut = 0
+    /// Movements saved from the app, also when they are in the folder too.
+    public private(set) var savedCount = 0
     /// The movements saved from the app exist but could not be read.
     public private(set) var savedUnreadable = false
 
@@ -62,6 +64,7 @@ public struct TrainingData: Sendable {
         var saved: [Trial] = []
         if FileManager.default.fileExists(atPath: savedURL.path) {
             if let recording = try? TrialRecording.load(from: savedURL) {
+                data.savedCount = recording.trials.count
                 saved = recording.trials.filter { seen.insert($0) }
                 if !saved.isEmpty { data.habits = InputHabits.merge(data.habits, recording.habits) }
             } else {

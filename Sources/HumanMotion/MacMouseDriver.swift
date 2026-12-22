@@ -420,7 +420,7 @@ public final class ScreenWatch {
     }
 
     /// Shown by `pmset -g assertions`.
-    static let keepAwakeReason = "HumanMouse: doorgaan tijdens sluimer"
+    static let keepAwakeReason = "HumanMouse: scherm wakker houden"
 
     /// Seconds of inactivity after which macOS turns the display off or starts the screen
     /// saver, whichever comes first; nil when neither is set.

@@ -2,7 +2,7 @@
 
 <img src="docs/icon.png" width="128" alt="HumanMouse-icoon">
 
-Een native macOS-programma (Swift) dat muisbewegingen genereert die eruitzien als die van een echt mens. Werkt op **Intel-Macs en Apple Silicon** (universal binary).
+Een native macOS-programma (Swift) in je menubalk dat je muis beweegt als je even weg bent, zoals jij dat zelf zou doen. Daarnaast keert het een extern muiswiel om en dimt het je scherm verder dan je laptop zelf kan. Werkt op **Intel-Macs en Apple Silicon** (universal binary).
 
 ## Waarom Swift?
 
@@ -101,13 +101,14 @@ Coördinaten zijn macOS-schermpunten, met (0, 0) linksboven op het hoofdscherm.
 make app && open dist/HumanMouse.app
 ```
 
-De app heeft drie onderdelen:
+In het **menu in de menubalk** zitten de dingen voor elke dag: automatisch bewegen, je scherm wakker houden, het muiswiel en dimmen. Het grote venster heeft vier onderdelen:
 
-- **Bewegen:** kies een profiel, stel tempo en doelgrootte in (standaard het gemiddelde: ze dwalen er tijdens het bewegen langzaam omheen, zoals aandacht en vermoeidheid bij een mens), bekijk een live voorbeeld en start een demo, of beweeg/klik naar een punt (aan te wijzen met de cursor).
+- **Bewegen:** automatisch bewegen instellen, een profiel kiezen, tempo en doelgrootte instellen (standaard het gemiddelde: ze dwalen er tijdens het bewegen langzaam omheen, zoals aandacht en vermoeidheid bij een mens), een live voorbeeld bekijken, een demo starten, of naar een punt bewegen of klikken (aan te wijzen met de cursor).
 - **Kalibreren:** een korte oefening (40 doelen, ongeveer 1 minuut) die jouw manier van bewegen leert.
 - **Analyse:** vergelijkt jouw bewegingen met nagebootste. *Bewaar in Mijn profiel* maakt het profiel beschikbaar in de app en in de CLI (`--profile mine`).
+- **Echt of nep:** kijk of je een echte beweging van jezelf van een nagebootste kunt onderscheiden.
 
-Elke keer dat je de app opnieuw bouwt, moet je de Toegankelijkheid-toestemming opnieuw aanzetten. De app is namelijk niet officieel ondertekend, dus macOS ziet een nieuwe build als een ander programma.
+Zonder eigen certificaat moet je na elke nieuwe build opnieuw toestemming geven. Met een certificaat, dat je één keer maakt, hoeft dat niet meer: zie *Toestemming na een nieuwe build*.
 
 Zie je in het Dock een leeg icoon? macOS bewaart iconen in een cache. `make app` vernieuwt die nu zelf. Helpt dat niet, herstart dan het Dock met `killall Dock`.
 
@@ -122,7 +123,7 @@ Dit bouwt de app, zet hem in */Programma's* (Applications) en opent hem. Daarna 
 
 ### Vergelijk mens en bot (experimenteel)
 
-Zet dit aan in *HumanMouse › Instellingen… › Experimenteel*. Op het Analyse-scherm komt dan een knop *Start vergelijking*: hij neemt eerst jou een ingestelde tijd op (standaard 1 minuut), en laat daarna de bot **exact dezelfde bewegingen nalopen** — dezelfde afstanden en doelgroottes (raak de muis dan niet aan). Zo verschillen de twee opnames alleen in de beweging zelf, niet in de taak, en meet je eerlijk. Vervolgens draait `scripts/detect_tells.py` op beide en zie je de uitslag — welke kenmerken mens en bot scheiden — meteen in de app. De twee opnames worden bewaard in *~/Library/Application Support/humanmouse/vergelijking/*, zodat je ze ook los kunt analyseren. Vereist `python3` op je Mac.
+Zet dit aan in *HumanMouse › Instellingen… › Geavanceerd*. Onderaan het Analyse-scherm komt dan een knop *Start vergelijking*: hij neemt eerst jou een ingestelde tijd op (standaard 1 minuut), en laat daarna de bot **exact dezelfde bewegingen nalopen** — dezelfde afstanden en doelgroottes (raak de muis dan niet aan). Zo verschillen de twee opnames alleen in de beweging zelf, niet in de taak, en meet je eerlijk. Vervolgens draait `scripts/detect_tells.py` op beide en zie je de uitslag — welke kenmerken mens en bot scheiden — meteen in de app. De twee opnames worden bewaard in *~/Library/Application Support/humanmouse/vergelijking/*, zodat je ze ook los kunt analyseren. Vereist `python3` op je Mac.
 
 ### Bijwerken vanuit de app
 
@@ -172,9 +173,9 @@ Klikken en scrollen van HumanMouse zelf tellen niet als "je bent terug". Alleen 
 
 Hoe vaak er geklikt en gescrold wordt, en hoe een scrollbeweging eruitziet, leert HumanMouse van je **vrije opname** (zie hieronder). Zonder opname gelden de standaardwaarden.
 
-**Sluimer.** Standaard stopt automatisch bewegen zodra je scherm volgens je instellingen zou gaan sluimeren of de schermbeveiliging zou starten, en wacht het tot je terug bent. Met *Doorgaan tijdens sluimer* vraagt HumanMouse macOS om het scherm aan te houden zolang automatisch bewegen aanstaat: geen sluimer en geen schermbeveiliging, ook niet tijdens de wachttijd. Je Mac vergrendelt dan dus ook niet vanzelf. Vergrendel je hem zelf, dan stopt het altijd. Controleren kan met `pmset -g assertions`: daar staat dan *HumanMouse: doorgaan tijdens sluimer*.
+**Sluimer.** Standaard stopt automatisch bewegen zodra je scherm volgens je instellingen zou gaan sluimeren of de schermbeveiliging zou starten, en wacht het tot je terug bent. Met *Scherm wakker houden* vraagt HumanMouse macOS om het scherm aan te houden zolang automatisch bewegen aanstaat: geen sluimer en geen schermbeveiliging, ook niet tijdens de wachttijd. Je Mac vergrendelt dan dus ook niet vanzelf. Vergrendel je hem zelf, dan stopt het altijd. Controleren kan met `pmset -g assertions`: daar staat dan *HumanMouse: scherm wakker houden*.
 
-**Sneltoetsen.** Met ⌃⌥⌘I zet je automatisch bewegen aan of uit, vanuit elke app; je hoort een kort geluid. In de app start ⌘R een demo, stopt Esc of ⌘. hem, en wissel je met ⌘1 tot ⌘4 van onderdeel.
+**Sneltoetsen.** Met ⌃⌥⌘I zet je automatisch bewegen aan of uit, vanuit elke app; je hoort een kort geluid. Met ⌃⌥⌘D zet je het extra dimmen aan of uit, zonder geluid: handig als het scherm te donker is om het menu te vinden. In de app start ⌘R een demo, stopt Esc of ⌘. hem, en wissel je met ⌘1 tot ⌘4 van onderdeel.
 
 **Starten bij inloggen.** Met *Start bij inloggen* (in *HumanMouse › Instellingen…*, ⌘,) opent HumanMouse zonder venster als je inlogt en staat het alleen in de menubalk. Dit maakt `~/Library/LaunchAgents/com.github.yorbott.humanmouse.plist` aan.
 
@@ -204,7 +205,7 @@ Hoe vaak er geklikt en gescrold wordt, en hoe een scrollbeweging eruitziet, leer
 
 ### Trainingsmap
 
-Heb je goede opnames geëxporteerd, zet ze dan in de trainingsmap: *Analyse › Open trainingsmap* (*~/Library/Application Support/humanmouse/training/*). HumanMouse leest alle `.json`- en `.csv`-bestanden daarin bij het openen en leert *Mijn profiel* eruit, samen met de bewegingen die je in de app hebt bewaard. Dubbele bewegingen tellen één keer. Zet je er een bestand bij of haal je er een weg, dan wordt het profiel opnieuw geleerd zodra je terug bent in de app. Is de map leeg, dan telt alleen wat je in de app bewaart. Er worden hooguit 1600 bewegingen gebruikt; bij meer gaan de bestanden uit de map voor. Gebruik exports van *Opname*, niet van *Profiel*: in een profiel zitten geen bewegingen.
+Heb je goede opnames geëxporteerd, zet ze dan in de trainingsmap: *Analyse › Mijn profiel › Open map* (*~/Library/Application Support/humanmouse/training/*). HumanMouse leest alle `.json`- en `.csv`-bestanden daarin bij het openen en leert *Mijn profiel* eruit, samen met de bewegingen die je in de app hebt bewaard. Dubbele bewegingen tellen één keer. Zet je er een bestand bij of haal je er een weg, dan wordt het profiel opnieuw geleerd zodra je terug bent in de app. Is de map leeg, dan telt alleen wat je in de app bewaart. Er worden hooguit 1600 bewegingen gebruikt; bij meer gaan de bestanden uit de map voor. Gebruik exports van *Opname*, niet van *Profiel*: in een profiel zitten geen bewegingen.
 
 ### Hoe *Mijn profiel* beweegt
 

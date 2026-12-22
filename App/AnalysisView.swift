@@ -13,25 +13,25 @@ struct AnalysisView: View {
 
     @State private var confirmClear = false
     @State private var showParameters = false
+    @State private var showTrainingFiles = false
 
     var body: some View {
         Page("Analyse", subtitle: "Hoe jij beweegt, en hoe goed dat wordt nagebootst") {
-            if model.compareEnabled {
-                ComparisonCard()
-            }
             if model.isRecording {
                 recordingBanner
             }
+            if model.savedMovementCount > 0 || !model.trainingFiles.isEmpty || model.report != nil {
+                profileSection
+            }
             if let report = model.report {
                 results(shown(report), original: report)
-            } else if !model.isRecording {
-                if model.savedMovementCount > 0 {
-                    savedState
-                } else if model.savedMovementsLoaded {
-                    emptyState
-                }
+            } else if !model.isRecording, model.savedMovementsLoaded, model.savedMovementCount == 0 {
+                emptyState
+                if model.trainingFiles.isEmpty { profileSection }
             }
-            trainingFolder
+            if model.compareEnabled {
+                ComparisonCard()
+            }
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -108,52 +108,73 @@ struct AnalysisView: View {
         .card()
     }
 
-    /// After a restart: your profile is still there, only its analysis is not on screen.
-    private var savedState: some View {
-        EmptyState(symbol: "checkmark.seal", title: "Mijn profiel is geladen",
-                   message: "Je \(model.savedMovementCount) bewaarde bewegingen staan op je Mac en blijven bij elke update bewaard. Opnieuw importeren is niet nodig."
-                       + (model.choice == .mine ? "" : " Je gebruikt nu het profiel \(model.choice.title).")) {
-            if model.choice != .mine {
-                Button("Gebruik Mijn profiel") { model.choice = .mine }
-                    .controlSize(.large)
+    /// Everything about Mijn profiel in one place: what it is made of, the files it always
+    /// learns from, and starting over.
+    private var profileSection: some View {
+        SettingsSection("Mijn profiel",
+                        footer: "Zet je geëxporteerde opnames (.json of .csv) in de trainingsmap: ze tellen vanzelf mee, samen met wat je in de app bewaart. De app leest ze alleen en verandert er niets aan.") {
+            if model.savedMovementCount > 0 {
+                SettingRow("\(model.savedMovementCount) bewegingen",
+                           subtitle: model.choice == .mine ? "In gebruik. Blijft bewaard bij elke update."
+                               : "Niet in gebruik: je beweegt nu met het profiel \(model.choice.title).",
+                           subtitleColor: model.choice == .mine ? .secondary : .orange) {
+                    HStack(spacing: 8) {
+                        if model.choice != .mine {
+                            Button("Gebruik dit profiel") { model.choice = .mine }
+                        }
+                        Button("Toon analyse") { model.analyseSaved() }
+                            .disabled(model.isAnalysing || model.lastIsSaved)
+                    }
+                }
+                RowDivider()
             }
-            Button(action: { model.analyseSaved() }) {
-                Text("Toon analyse").frame(minWidth: 100)
+            SettingRow("Trainingsmap: \(trainingTitle)", subtitle: trainingSubtitle,
+                       subtitleColor: model.trainingLeftOut > 0 || hasTrainingProblem ? .orange : .secondary) {
+                HStack(spacing: 8) {
+                    if !model.trainingFiles.isEmpty {
+                        Button(showTrainingFiles ? "Verberg bestanden" : "Toon bestanden") {
+                            withAnimation(.easeInOut(duration: 0.2)) { showTrainingFiles.toggle() }
+                        }
+                    }
+                    Button("Open map") { model.openTrainingFolder() }
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            if showTrainingFiles {
+                ForEach(model.trainingFiles, id: \.name) { file in
+                    RowDivider()
+                    trainingFileRow(file)
+                }
+            }
+            if model.savedInAppCount > 0 {
+                RowDivider()
+                SettingRow("Opnieuw beginnen",
+                           subtitle: "Wist de \(model.savedInAppCount) bewegingen die je in de app hebt bewaard.") {
+                    Button("Begin opnieuw…") { confirmClear = true }
+                        .disabled(model.isAnalysing)
+                }
+            }
         }
-        .disabled(model.isAnalysing)
     }
 
-    /// Files that Mijn profiel always learns from, without importing them each time.
-    private var trainingFolder: some View {
-        SettingsSection("Trainingsmap",
-                        footer: "Zet hier je geëxporteerde opnames in (.json of .csv). Ze tellen vanzelf mee in Mijn profiel, samen met wat je in de app bewaart. De app leest ze alleen en verandert er niets aan.") {
-            SettingRow(trainingTitle, subtitle: trainingSubtitle,
-                       subtitleColor: model.trainingLeftOut > 0 ? .orange : .secondary) {
-                Button("Open trainingsmap") { model.openTrainingFolder() }
-            }
-            ForEach(model.trainingFiles, id: \.name) { file in
-                RowDivider()
-                HStack(spacing: 8) {
-                    Image(systemName: file.problem == nil ? "doc.text" : "exclamationmark.triangle.fill")
-                        .foregroundColor(file.problem == nil ? .secondary : .orange)
-                    Text(file.name).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 12)
-                    Text(AnalysisView.describe(file))
-                        .foregroundColor(.secondary)
-                        .monospacedDigit()
-                }
-                .font(.callout)
-                .padding(Design.rowPadding)
-            }
+    private func trainingFileRow(_ file: TrainingData.File) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: file.problem == nil ? "doc.text" : "exclamationmark.triangle.fill")
+                .foregroundColor(file.problem == nil ? .secondary : .orange)
+            Text(file.name).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 12)
+            Text(AnalysisView.describe(file))
+                .foregroundColor(.secondary)
+                .monospacedDigit()
         }
+        .font(.callout)
+        .padding(Design.rowPadding)
     }
+
+    private var hasTrainingProblem: Bool { model.trainingFiles.contains { $0.problem != nil } }
 
     private var trainingTitle: String {
         switch model.trainingFiles.count {
-        case 0: return "De map is leeg"
+        case 0: return "leeg"
         case 1: return "1 bestand"
         default: return "\(model.trainingFiles.count) bestanden"
         }
@@ -163,8 +184,9 @@ struct AnalysisView: View {
         if model.trainingLeftOut > 0 {
             return "Je hebt meer bewegingen dan het maximum van \(TrainingData.limit): \(model.trainingLeftOut) oudere tellen niet mee."
         }
-        return model.trainingFiles.isEmpty ? "Mijn profiel gebruikt alleen wat je in de app bewaart."
-            : "Samen met wat je in de app bewaart: \(model.savedMovementCount) verschillende bewegingen."
+        if hasTrainingProblem { return "Niet elk bestand kan gebruikt worden: zie de lijst." }
+        return model.trainingFiles.isEmpty ? "Je profiel gebruikt alleen wat je in de app bewaart."
+            : "Telt mee, samen met wat je in de app bewaart."
     }
 
     private static func describe(_ file: TrainingData.File) -> String {
@@ -243,7 +265,8 @@ struct AnalysisView: View {
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.accentColor))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.reportSource).font(.headline)
-                    Text("\(report.measured.trials) bruikbare bewegingen")
+                    Text("\(report.measured.trials) bruikbare bewegingen"
+                         + (model.lastIsSaved ? "" : ". Nog niet bewaard."))
                         .font(.callout)
                         .foregroundColor(.secondary)
                 }
@@ -256,7 +279,7 @@ struct AnalysisView: View {
                 .disabled(model.isAnalysing || model.lastIsSaved)
                 .help(model.lastIsSaved
                       ? "Dit zijn al je opgeslagen bewegingen: er valt niets toe te voegen"
-                      : "Voegt deze bewegingen toe aan je opgeslagen bewegingen en leert Mijn profiel opnieuw op alles samen")
+                      : "Voegt deze bewegingen toe aan je bewaarde bewegingen en leert Mijn profiel opnieuw op alles samen")
             }
             .padding(14)
             if let habits = model.lastHabits {
@@ -271,22 +294,6 @@ struct AnalysisView: View {
                 }
                 .padding(Design.rowPadding)
             }
-            RowDivider()
-            HStack(spacing: 8) {
-                Image(systemName: "tray.full").foregroundColor(.secondary)
-                Text(model.savedMovementCount == 0
-                     ? "Nog niets bewaard. Bewaren maakt hiervan Mijn profiel."
-                     : "Mijn profiel: \(model.savedMovementCount) bewaarde bewegingen. Bewaren voegt deze erbij en leert opnieuw op alles samen.")
-                    .font(.callout)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                if model.savedMovementCount > 0 {
-                    Button("Begin opnieuw…") { confirmClear = true }
-                        .disabled(model.isAnalysing)
-                }
-            }
-            .padding(Design.rowPadding)
         }
         .card()
 
