@@ -77,8 +77,10 @@ func runMacCommand(_ command: String, _ args: Arguments, session: MotionSession)
         let options = wanderOptions(args)
         print("idle mode: starts after \(Int(after)) s without mouse or keyboard input" + (options.clicks ? "" : ", never clicks") + ",")
         print("stops as soon as you use the mouse or keyboard. Ctrl-C to quit.")
+        let keepAwake = args.flags.contains("keep-awake")
+        let awakeToken = keepAwake ? ScreenWatch.keepAwake() : nil
+        defer { if let token = awakeToken { ScreenWatch.allowRest(token) } }
         while true {
-            let keepAwake = args.flags.contains("keep-awake")
             while UserActivity.secondsIdle() < after || ScreenWatch.shared.screenLocked()
                     || (!keepAwake && ScreenWatch.shared.screenResting()) { sleep(2) }
             var deadline: Date? = nil

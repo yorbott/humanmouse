@@ -172,7 +172,7 @@ Klikken en scrollen van HumanMouse zelf tellen niet als "je bent terug". Alleen 
 
 Hoe vaak er geklikt en gescrold wordt, en hoe een scrollbeweging eruitziet, leert HumanMouse van je **vrije opname** (zie hieronder). Zonder opname gelden de standaardwaarden.
 
-**Sluimer.** Standaard stopt automatisch bewegen zodra je scherm volgens je instellingen zou gaan sluimeren of de schermbeveiliging zou starten, en wacht het tot je terug bent. Met *Doorgaan tijdens sluimer* blijft het bewegen en blijft het scherm dus wakker. Bij een vergrendeld scherm stopt het altijd.
+**Sluimer.** Standaard stopt automatisch bewegen zodra je scherm volgens je instellingen zou gaan sluimeren of de schermbeveiliging zou starten, en wacht het tot je terug bent. Met *Doorgaan tijdens sluimer* vraagt HumanMouse macOS om het scherm aan te houden zolang automatisch bewegen aanstaat: geen sluimer en geen schermbeveiliging, ook niet tijdens de wachttijd. Je Mac vergrendelt dan dus ook niet vanzelf. Vergrendel je hem zelf, dan stopt het altijd. Controleren kan met `pmset -g assertions`: daar staat dan *HumanMouse: doorgaan tijdens sluimer*.
 
 **Sneltoetsen.** Met ⌃⌥⌘I zet je automatisch bewegen aan of uit, vanuit elke app; je hoort een kort geluid. In de app start ⌘R een demo, stopt Esc of ⌘. hem, en wissel je met ⌘1 tot ⌘4 van onderdeel.
 

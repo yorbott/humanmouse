@@ -403,6 +403,25 @@ public final class ScreenWatch {
         return cachedAsleep || saver
     }
 
+    /// Asks macOS to keep the screen on: no display sleep and no screen saver, and the Mac
+    /// itself stays awake too. Lasts until the returned token is passed to `allowRest`.
+    ///
+    /// Moving the pointer is not enough for that. Posted movements do not reliably count as
+    /// activity, and nothing moves yet during the waiting time before idle mode starts: a
+    /// screen saver that starts then often locks the screen, and idle mode never moves behind
+    /// a lock.
+    public static func keepAwake() -> NSObjectProtocol {
+        ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled],
+                                              reason: keepAwakeReason)
+    }
+
+    public static func allowRest(_ token: NSObjectProtocol) {
+        ProcessInfo.processInfo.endActivity(token)
+    }
+
+    /// Shown by `pmset -g assertions`.
+    static let keepAwakeReason = "HumanMouse: doorgaan tijdens sluimer"
+
     /// Seconds of inactivity after which macOS turns the display off or starts the screen
     /// saver, whichever comes first; nil when neither is set.
     public static func restTimeout() -> Double? {

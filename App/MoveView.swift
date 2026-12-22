@@ -204,7 +204,7 @@ struct MoveView: View {
             RowDivider()
             ToggleRow("Doorgaan tijdens sluimer",
                       subtitle: model.keepAwake
-                          ? "Blijft bewegen, waardoor je scherm wakker blijft."
+                          ? "Houdt je scherm aan: geen sluimer en geen schermbeveiliging, ook niet tijdens de wachttijd. Je Mac vergrendelt dan ook niet vanzelf."
                           : "Stopt als je scherm zou gaan sluimeren, zodat dat gewoon kan gebeuren.",
                       isOn: $model.keepAwake)
                 .disabled(!model.idleEnabled)

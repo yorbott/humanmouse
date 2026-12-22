@@ -121,7 +121,10 @@ final class AppModel: ObservableObject {
     /// Keep moving when the screen would go to sleep (which keeps it awake). Off: idle mode
     /// stops when macOS would turn the display off or start the screen saver.
     @Published var keepAwake = UserDefaults.standard.bool(forKey: "keepAwake") {
-        didSet { UserDefaults.standard.set(keepAwake, forKey: "keepAwake") }
+        didSet {
+            UserDefaults.standard.set(keepAwake, forKey: "keepAwake")
+            updateActivity()
+        }
     }
     /// Start hidden in the menu bar when you log in.
     @Published var startAtLogin = LoginItem.isEnabled {
@@ -318,6 +321,7 @@ final class AppModel: ObservableObject {
     private let stopFlag = StopFlag()
     private var idleTimer: Timer?
     private var activityToken: NSObjectProtocol?
+    private var awakeToken: NSObjectProtocol?
     private var statusBar: StatusBarController?
     private var hotKey: HotKey?
     /// Updates the app from the folder it was built from.
@@ -669,6 +673,15 @@ final class AppModel: ObservableObject {
         } else if !needed, let token = activityToken {
             ProcessInfo.processInfo.endActivity(token)
             activityToken = nil
+        }
+        // From the moment automatic movement is on, not only while moving: the screen saver
+        // could otherwise start during the waiting time.
+        let awake = idleEnabled && keepAwake
+        if awake && awakeToken == nil {
+            awakeToken = ScreenWatch.keepAwake()
+        } else if !awake, let token = awakeToken {
+            ScreenWatch.allowRest(token)
+            awakeToken = nil
         }
     }
 
