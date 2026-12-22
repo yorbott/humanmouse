@@ -166,15 +166,16 @@ func runLearn(_ args: Arguments) throws {
         print("wrote \(out)  (use with --profile-file \(out))")
     } else {
         // Movements first: if the saved ones cannot be read, nothing at all is changed.
-        let recording = try ProfileStore.addToPersonalRecording(trials, habits: habits,
-                                                                source: args.positional.joined(separator: ", "))
+        try ProfileStore.addToPersonalRecording(trials, habits: habits,
+                                                source: args.positional.joined(separator: ", "))
+        let training = TrainingData.collect()
         var profile = report.profile
-        if recording.trials.count > trials.count {
-            // Like the app: learn again on all saved movements together, so the profile
-            // matches the library that "mine" generates its movements from.
-            print("learning again on all \(recording.trials.count) saved movements...")
-            if var all = try? ProfileFitter.fit(recording.trials) {
-                recording.habits?.apply(to: &all.profile)
+        if training.trials.count > trials.count {
+            // Like the app: learn again on all saved movements and the training folder together,
+            // so the profile matches the library that "mine" generates its movements from.
+            print("learning again on all \(training.trials.count) saved movements...")
+            if var all = try? ProfileFitter.fit(training.trials) {
+                training.habits?.apply(to: &all.profile)
                 profile = all.profile
             } else {
                 print("note: could not learn on all saved movements; using these files only")

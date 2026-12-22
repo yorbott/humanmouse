@@ -31,6 +31,7 @@ struct AnalysisView: View {
                     emptyState
                 }
             }
+            trainingFolder
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -55,7 +56,9 @@ struct AnalysisView: View {
             Button("Wis", role: .destructive) { model.clearPersonal() }
             Button("Annuleer", role: .cancel) {}
         } message: {
-            Text("Je \(model.savedMovementCount) opgeslagen bewegingen en het geleerde profiel worden verwijderd. Geëxporteerde bestanden blijven bewaard.")
+            Text("De bewegingen die je in de app hebt bewaard en het geleerde profiel worden verwijderd. "
+                 + (model.trainingFiles.isEmpty ? "Geëxporteerde bestanden blijven bewaard."
+                    : "De bestanden in je trainingsmap blijven staan; daaruit wordt Mijn profiel opnieuw geleerd."))
         }
     }
 
@@ -121,6 +124,55 @@ struct AnalysisView: View {
             .controlSize(.large)
         }
         .disabled(model.isAnalysing)
+    }
+
+    /// Files that Mijn profiel always learns from, without importing them each time.
+    private var trainingFolder: some View {
+        SettingsSection("Trainingsmap",
+                        footer: "Zet hier je geëxporteerde opnames in (.json of .csv). Ze tellen vanzelf mee in Mijn profiel, samen met wat je in de app bewaart. De app leest ze alleen en verandert er niets aan.") {
+            SettingRow(trainingTitle, subtitle: trainingSubtitle,
+                       subtitleColor: model.trainingLeftOut > 0 ? .orange : .secondary) {
+                Button("Open trainingsmap") { model.openTrainingFolder() }
+            }
+            ForEach(model.trainingFiles, id: \.name) { file in
+                RowDivider()
+                HStack(spacing: 8) {
+                    Image(systemName: file.problem == nil ? "doc.text" : "exclamationmark.triangle.fill")
+                        .foregroundColor(file.problem == nil ? .secondary : .orange)
+                    Text(file.name).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 12)
+                    Text(AnalysisView.describe(file))
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                }
+                .font(.callout)
+                .padding(Design.rowPadding)
+            }
+        }
+    }
+
+    private var trainingTitle: String {
+        switch model.trainingFiles.count {
+        case 0: return "De map is leeg"
+        case 1: return "1 bestand"
+        default: return "\(model.trainingFiles.count) bestanden"
+        }
+    }
+
+    private var trainingSubtitle: String {
+        if model.trainingLeftOut > 0 {
+            return "Je hebt meer bewegingen dan het maximum van \(TrainingData.limit): \(model.trainingLeftOut) oudere tellen niet mee."
+        }
+        return model.trainingFiles.isEmpty ? "Mijn profiel gebruikt alleen wat je in de app bewaart."
+            : "Samen met wat je in de app bewaart: \(model.savedMovementCount) verschillende bewegingen."
+    }
+
+    private static func describe(_ file: TrainingData.File) -> String {
+        switch file.problem {
+        case .isProfile: return "Profiel, geen opname: bevat geen bewegingen"
+        case .unreadable: return "Niet te lezen, of geen bewegingen gevonden"
+        case nil: return "\(file.movements) bewegingen"
+        }
     }
 
     private var emptyState: some View {

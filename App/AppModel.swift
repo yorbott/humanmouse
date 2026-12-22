@@ -213,13 +213,18 @@ final class AppModel: ObservableObject {
 
     // State
     @Published private(set) var personal: HumanProfile? = ProfileStore.loadPersonal()
-    /// Your saved movements, read once (in the background at launch) and kept here, so
+    /// The movements Mijn profiel is made of (training folder plus saved in the app), read once
+    /// (in the background at launch) and kept here, so
     /// calibration and Echt of nep do not read the file again each time.
     @Published private(set) var savedTrials: [Trial] = []
     /// The library built from them; profile "mine" builds its movements from it.
     @Published private(set) var personalLibrary: MotionLibrary?
     /// The saved movements have been read (or there are none).
     @Published private(set) var savedMovementsLoaded = false
+    /// The files in the training folder, and how many movements did not fit in the limit.
+    @Published private(set) var trainingFiles: [TrainingData.File] = []
+    @Published private(set) var trainingLeftOut = 0
+    private var isLoadingTraining = false
     /// How many movements are saved for Mijn profiel.
     var savedMovementCount: Int { savedTrials.count }
     @Published private(set) var isRunning = false
@@ -411,35 +416,75 @@ final class AppModel: ObservableObject {
 
     // MARK: Saved movements
 
-    /// Reads movements.json once, off the main thread (it can be several MB), and builds
-    /// the library from it. If only the learned profile is missing or damaged, it is learned
-    /// again from the movements; movements that cannot be read are reported, not ignored.
+    /// The folder as it was when Mijn profiel was last learned from it.
+    private static let learnedFolderKey = "learnedTrainingFolder"
+
+    /// Reads the training folder and the saved movements in the background (together they can
+    /// be many MB) and builds the library from them. The profile is learned again only when
+    /// the folder changed or the learned profile is missing; otherwise the saved one is used.
     private func loadSavedMovements() {
-        let needsProfile = personal == nil
+        guard !isLoadingTraining else { return }
+        isLoadingTraining = true
+        let missing = personal == nil
+        let learned = UserDefaults.standard.string(forKey: AppModel.learnedFolderKey) ?? ""
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let url = ProfileStore.personalRecordingURL
-            let recording = try? TrialRecording.load(from: url)
-            let unreadable = recording == nil && FileManager.default.fileExists(atPath: url.path)
-            let trials = recording?.trials ?? []
-            let library = MotionLibrary(trials: trials)
+            try? FileManager.default.createDirectory(at: TrainingData.folderURL, withIntermediateDirectories: true)
+            let folder = TrainingData.fingerprint()
+            let data = TrainingData.collect()
+            let library = MotionLibrary(trials: data.trials)
             let relearned: HumanProfile? = {
-                guard needsProfile, var profile = try? ProfileFitter.fit(trials).profile else { return nil }
-                recording?.habits?.apply(to: &profile)
+                guard missing || folder != learned,
+                      var profile = try? ProfileFitter.fit(data.trials).profile else { return nil }
+                data.habits?.apply(to: &profile)
                 try? ProfileStore.savePersonal(profile)
                 return profile
             }()
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.savedTrials = trials
+                self.isLoadingTraining = false
+                self.savedTrials = data.trials
+                self.trainingFiles = data.files
+                self.trainingLeftOut = data.leftOut
                 self.personalLibrary = library.isUsable ? library : nil
                 self.savedMovementsLoaded = true
-                if self.personal == nil, let profile = relearned { self.personal = profile }
-                if unreadable {
-                    self.status = "Je opgeslagen bewegingen konden niet gelezen worden. Er is niets overschreven: \(url.path)"
+                UserDefaults.standard.set(folder, forKey: AppModel.learnedFolderKey)
+                if let profile = relearned {
+                    self.personal = profile
+                    // Never chose a profile yourself: then your own is the default.
+                    if UserDefaults.standard.string(forKey: "choice") == nil { self.choice = .mine }
+                    if folder != learned {
+                        self.status = "Mijn profiel is geleerd uit \(data.trials.count) bewegingen"
+                    }
+                }
+                if folder != learned, data.trials.isEmpty, !data.savedUnreadable {
+                    // The folder was emptied and nothing else is saved: the profile learned
+                    // from those files goes too, and the app is as it was without them.
+                    try? FileManager.default.removeItem(at: ProfileStore.personalProfileURL)
+                    self.personal = nil
+                    if self.choice == .mine { self.choice = .standard }
+                }
+                if data.savedUnreadable {
+                    self.status = "Je opgeslagen bewegingen konden niet gelezen worden. Er is niets overschreven: \(ProfileStore.personalRecordingURL.path)"
                 }
                 if self.choice == .mine { self.regeneratePreview() }
             }
         }
+    }
+
+    /// Picks up files that were added to or removed from the training folder meanwhile.
+    func refreshTraining() {
+        guard savedMovementsLoaded, !isLoadingTraining, !isAnalysing, !isRunning else { return }
+        let learned = UserDefaults.standard.string(forKey: AppModel.learnedFolderKey) ?? ""
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard TrainingData.fingerprint() != learned else { return }
+            DispatchQueue.main.async { self?.loadSavedMovements() }
+        }
+    }
+
+    func openTrainingFolder() {
+        let folder = TrainingData.folderURL
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
     }
 
     // MARK: Preview
@@ -1158,9 +1203,9 @@ final class AppModel: ObservableObject {
     /// Shows the analysis of everything in Mijn profiel, without importing anything again.
     func analyseSaved() {
         guard !isAnalysing, !savedTrials.isEmpty else { return }
-        analyse(source: "Mijn profiel: \(savedTrials.count) opgeslagen bewegingen samen", saved: true) {
-            let recording = try? TrialRecording.load(from: ProfileStore.personalRecordingURL)
-            return (recording?.trials ?? [], recording?.habits, [])
+        analyse(source: "Mijn profiel: \(savedTrials.count) bewegingen samen", saved: true) {
+            let data = TrainingData.collect()
+            return (data.trials, data.habits, [])
         }
     }
 
@@ -1238,26 +1283,29 @@ final class AppModel: ObservableObject {
         isAnalysing = true
         status = "Samenvoegen met je opgeslagen bewegingen en opnieuw leren…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { () -> (FitReport, TrialRecording) in
-                let recording = try ProfileStore.addToPersonalRecording(newTrials, habits: newHabits,
-                                                                        source: "Alle opgeslagen bewegingen")
-                var report = (try? ProfileFitter.fit(recording.trials)) ?? fallback!
-                recording.habits?.apply(to: &report.profile)
+            let result = Result { () -> (FitReport, TrainingData) in
+                try ProfileStore.addToPersonalRecording(newTrials, habits: newHabits,
+                                                        source: "Alle opgeslagen bewegingen")
+                let data = TrainingData.collect()
+                var report = (try? ProfileFitter.fit(data.trials)) ?? fallback!
+                data.habits?.apply(to: &report.profile)
                 try ProfileStore.savePersonal(report.profile)
-                return (report, recording)
+                return (report, data)
             }
             let library = (try? result.get()).map { MotionLibrary(trials: $0.1.trials) }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isAnalysing = false
                 switch result {
-                case let .success((report, recording)):
-                    let all = recording.trials
+                case let .success((report, data)):
+                    let all = data.trials
                     self.personal = report.profile
                     self.personalLibrary = library?.isUsable == true ? library : nil
                     self.savedTrials = all
-                    self.setReport(report, source: "Mijn profiel: \(all.count) opgeslagen bewegingen samen", trials: all,
-                                   habits: recording.habits, saved: true)
+                    self.trainingFiles = data.files
+                    self.trainingLeftOut = data.leftOut
+                    self.setReport(report, source: "Mijn profiel: \(all.count) bewegingen samen", trials: all,
+                                   habits: data.habits, saved: true)
                     self.choice = .mine
                     self.status = "Opgeslagen. Mijn profiel is opnieuw geleerd op al je \(all.count) opgeslagen bewegingen."
                     self.regeneratePreview()
@@ -1268,15 +1316,21 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Forgets Mijn profiel and all saved movements, to start over.
+    /// Forgets Mijn profiel and all movements saved in the app, to start over. Files in the
+    /// training folder are yours and stay; the profile is then learned again from only those.
     func clearPersonal() {
         try? FileManager.default.removeItem(at: ProfileStore.personalRecordingURL)
         try? FileManager.default.removeItem(at: ProfileStore.personalProfileURL)
         personal = nil
         personalLibrary = nil
         savedTrials = []
-        if choice == .mine { choice = .standard }
-        status = "Mijn profiel en de opgeslagen bewegingen zijn gewist"
+        if trainingFiles.isEmpty {
+            if choice == .mine { choice = .standard }
+            status = "Mijn profiel en de opgeslagen bewegingen zijn gewist"
+        } else {
+            status = "Opgeslagen bewegingen gewist. Mijn profiel wordt opnieuw geleerd uit je trainingsmap…"
+            loadSavedMovements()
+        }
         regeneratePreview()
     }
 

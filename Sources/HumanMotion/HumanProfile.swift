@@ -296,7 +296,7 @@ public enum ProfileStore {
     /// of overwriting all your saved movements with only the new ones.
     @discardableResult
     public static func addToPersonalRecording(_ trials: [Trial], habits: InputHabits? = nil, source: String,
-                                              limit: Int = 800, at url: URL = personalRecordingURL) throws -> TrialRecording {
+                                              limit: Int = TrainingData.limit, at url: URL = personalRecordingURL) throws -> TrialRecording {
         var saved: TrialRecording?
         if FileManager.default.fileExists(atPath: url.path) {
             do {
@@ -314,10 +314,10 @@ public enum ProfileStore {
         return recording
     }
 
-    /// The library built from your saved movements, or nil if there are too few.
+    /// The library built from the training folder and your saved movements, or nil if there
+    /// are too few.
     public static func loadPersonalLibrary() -> MotionLibrary? {
-        guard let recording = try? TrialRecording.load(from: personalRecordingURL) else { return nil }
-        let library = MotionLibrary(trials: recording.trials)
+        let library = MotionLibrary(trials: TrainingData.collect().trials)
         return library.isUsable ? library : nil
     }
 }

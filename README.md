@@ -202,9 +202,13 @@ Hoe vaak er geklikt en gescrold wordt, en hoe een scrollbeweging eruitziet, leer
 6. **Testen.** Onder *Echt of nep* zie je steeds een echte beweging van jou en een nagebootste naast elkaar, in willekeurige volgorde. Gemiddeld rond 5 van de 10 goed betekent dat je ze niet uit elkaar houdt.
 7. **Bewaren of delen.** *Exporteer opname…* bewaart je ruwe bewegingen als JSON (bij kalibratie met de echte doelen). Via *Importeer…* analyseer je er later een of meer tegelijk, of in de terminal met `humanmouse learn ronde1.json ronde2.json`.
 
+### Trainingsmap
+
+Heb je goede opnames geëxporteerd, zet ze dan in de trainingsmap: *Analyse › Open trainingsmap* (*~/Library/Application Support/humanmouse/training/*). HumanMouse leest alle `.json`- en `.csv`-bestanden daarin bij het openen en leert *Mijn profiel* eruit, samen met de bewegingen die je in de app hebt bewaard. Dubbele bewegingen tellen één keer. Zet je er een bestand bij of haal je er een weg, dan wordt het profiel opnieuw geleerd zodra je terug bent in de app. Is de map leeg, dan telt alleen wat je in de app bewaart. Er worden hooguit 1600 bewegingen gebruikt; bij meer gaan de bestanden uit de map voor. Gebruik exports van *Opname*, niet van *Profiel*: in een profiel zitten geen bewegingen.
+
 ### Hoe *Mijn profiel* beweegt
 
-Met *Bewaar in Mijn profiel* bewaart HumanMouse ook je bewegingen zelf (naast eerdere, dus vaker kalibreren geeft een rijkere bibliotheek), tot de laatste 800. Vanaf 12 bruikbare bewegingen worden nieuwe bewegingen daaruit opgebouwd:
+Met *Bewaar in Mijn profiel* bewaart HumanMouse ook je bewegingen zelf (naast eerdere, dus vaker kalibreren geeft een rijkere bibliotheek), tot de laatste 1600. Vanaf 12 bruikbare bewegingen worden nieuwe bewegingen daaruit opgebouwd:
 
 1. **Bibliotheek van je eigen bewegingen.** Voor elke nieuwe beweging kiest HumanMouse opgenomen bewegingen met een vergelijkbare afstand, richting en doelgrootte. Hij draait en rekt ze naar het nieuwe begin- en eindpunt, mengt er een tweede doorheen, varieert het tempo en landt binnen het doel zoals jij dat deed. Jouw eigenaardigheden blijven zo behouden, en geen twee bewegingen zijn gelijk.
 2. **Virtuele hand met terugkoppeling.** Waar niets vergelijkbaars is opgenomen (bijvoorbeeld een veel langere afstand), en voor een laatste correctie, stuurt een gesimuleerde hand de cursor naar het doel. De eerste slag is blind en net te hard of te zacht. Daarna ziet de hand met ongeveer 90 ms vertraging waar de cursor is, en stuurt bij. Doorschieten en terugveren ontstaan daardoor vanzelf, zonder boogjes per correctie.
