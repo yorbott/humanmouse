@@ -34,9 +34,16 @@ final class ScreenDimmer: ObservableObject {
         }
     }
 
+    /// A display's own calibrated colour curves, as they were before dimming.
+    private struct Curves {
+        var red: [CGGammaValue]
+        var green: [CGGammaValue]
+        var blue: [CGGammaValue]
+    }
+
     private var dimming = false
-    private var screenObserver: NSObjectProtocol?
-    private var quitObserver: NSObjectProtocol?
+    private var curves: [CGDirectDisplayID: Curves] = [:]
+    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
 
     /// Darkest allowed dim (never fully black, so the screen stays just visible enough to
     /// turn it off again).
@@ -53,21 +60,39 @@ final class ScreenDimmer: ObservableObject {
         installObservers()
     }
 
-    /// Lowers each display's white point to `1 - level`, so white comes out dimmer while black
-    /// stays black — a straight dim of the whole output, across all Spaces and full-screen apps.
+    /// Scales each display's own colour curves by `1 - level`, so everything comes out dimmer in
+    /// the same colours — across all Spaces and full-screen apps.
     private func applyGamma() {
         let scale = CGGammaValue(1.0 - level)
         var displays = [CGDirectDisplayID](repeating: 0, count: 16)
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(16, &displays, &count) == .success else { return }
-        for i in 0..<Int(count) {
-            CGSetDisplayTransferByFormula(
-                displays[i],
-                0, scale, 1.0,   // red:   black point, white point, gamma
-                0, scale, 1.0,   // green
-                0, scale, 1.0)   // blue
+        for display in displays.prefix(Int(count)) {
+            // Read once, before this display is first dimmed: later it would be our own dim.
+            if curves[display] == nil { curves[display] = ScreenDimmer.readCurves(display) }
+            if let c = curves[display] {
+                CGSetDisplayTransferByTable(display, UInt32(c.red.count), c.red.map { $0 * scale },
+                                            c.green.map { $0 * scale }, c.blue.map { $0 * scale })
+            } else {
+                CGSetDisplayTransferByFormula(display, 0, scale, 1, 0, scale, 1, 0, scale, 1)
+            }
         }
         dimming = true
+    }
+
+    private static func readCurves(_ display: CGDirectDisplayID) -> Curves? {
+        let capacity = CGDisplayGammaTableCapacity(display)
+        guard capacity > 1 else { return nil }
+        var c = Curves(red: [CGGammaValue](repeating: 0, count: Int(capacity)),
+                       green: [CGGammaValue](repeating: 0, count: Int(capacity)),
+                       blue: [CGGammaValue](repeating: 0, count: Int(capacity)))
+        var count: UInt32 = 0
+        guard CGGetDisplayTransferByTable(display, capacity, &c.red, &c.green, &c.blue, &count) == .success,
+              count > 1, (c.red[Int(count) - 1] > 0.5) else { return nil }
+        c.red.removeLast(Int(capacity - count))
+        c.green.removeLast(Int(capacity - count))
+        c.blue.removeLast(Int(capacity - count))
+        return c
     }
 
     /// Puts the displays back to their calibrated gamma.
@@ -76,29 +101,36 @@ final class ScreenDimmer: ObservableObject {
             CGDisplayRestoreColorSyncSettings()
             dimming = false
         }
-        if let screenObserver = screenObserver {
-            NotificationCenter.default.removeObserver(screenObserver)
-            self.screenObserver = nil
-        }
+        curves = [:]
+        for observer in observers { observer.center.removeObserver(observer.token) }
+        observers = []
     }
 
     private func installObservers() {
-        if screenObserver == nil {
-            // Adding, removing or rebuilding a display resets its gamma ramp — re-apply the dim.
-            screenObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didChangeScreenParametersNotification,
-                object: nil, queue: .main) { [weak self] _ in
-                    guard let self = self, self.enabled, self.level > 0.001 else { return }
-                    self.applyGamma()
-                }
+        guard observers.isEmpty else { return }
+        func observe(_ center: NotificationCenter, _ name: Notification.Name, _ action: @escaping (ScreenDimmer) -> Void) {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                if let self = self { action(self) }
+            }
+            observers.append((center, token))
         }
-        if quitObserver == nil {
-            // Gamma is a global display setting; guarantee it is restored when the app quits.
-            quitObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.willTerminateNotification,
-                object: nil, queue: .main) { [weak self] _ in
-                    if self?.dimming == true { CGDisplayRestoreColorSyncSettings() }
-                }
+        // macOS puts the normal curves back when a display is added or changed, when the screen
+        // wakes up and when you switch back to this user — often a moment after saying so.
+        let workspace = NSWorkspace.shared.notificationCenter
+        observe(.default, NSApplication.didChangeScreenParametersNotification) { $0.reapply() }
+        observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.reapply() }
+        observe(workspace, NSWorkspace.didWakeNotification) { $0.reapply() }
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.reapply() }
+        // Gamma is a global display setting; guarantee it is restored when the app quits.
+        observe(.default, NSApplication.willTerminateNotification) { $0.restore() }
+    }
+
+    private func reapply() {
+        for delay in [0, 1, 3] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(delay)) { [weak self] in
+                guard let self = self, self.dimming else { return }
+                self.applyGamma()
+            }
         }
     }
 

@@ -405,14 +405,17 @@ struct TrajectoryPlot: View, Equatable {
 }
 
 /// Scatter of movement time against index of difficulty, with a regression line per group.
-struct FittsChart: View {
+/// Use with `.equatable()`: with a full profile it is thousands of dots.
+struct FittsChart: View, Equatable {
     var real: [TrialFeatures]
     var simulated: [TrialFeatures]
     var realColor: Color = .accentColor
     var simulatedColor: Color = .orange
 
     var body: some View {
-        Canvas { context, size in
+        // Worked out here, once per change, and not each time the window is drawn.
+        let realFit = MotionMetrics(real), simulatedFit = MotionMetrics(simulated)
+        return Canvas { context, size in
             let all = real + simulated
             guard !all.isEmpty else { return }
             let width = Double(size.width), height = Double(size.height)
@@ -441,20 +444,20 @@ struct FittsChart: View {
             context.draw(Text("moeilijkheid (bits) = log₂(afstand / grootte + 1)").font(.caption2).foregroundColor(.secondary),
                          at: CGPoint(x: width - right, y: height - 4), anchor: .bottomTrailing)
 
-            func drawGroup(_ f: [TrialFeatures], _ color: Color) {
+            func drawGroup(_ f: [TrialFeatures], _ m: MotionMetrics, _ color: Color) {
+                var dots = Path()  // one fill for all of them: far cheaper than one each
                 for x in f {
                     let p = map(x.indexOfDifficulty, x.movementTime)
-                    context.fill(Path(ellipseIn: CGRect(x: Double(p.x) - 2.5, y: Double(p.y) - 2.5, width: 5, height: 5)),
-                                 with: .color(color.opacity(0.7)))
+                    dots.addEllipse(in: CGRect(x: Double(p.x) - 2.5, y: Double(p.y) - 2.5, width: 5, height: 5))
                 }
-                let m = MotionMetrics(f)
+                context.fill(dots, with: .color(color.opacity(0.6)))
                 var line = Path()
                 line.move(to: map(0, max(0, m.fittsA)))
                 line.addLine(to: map(maxID, max(0, m.fittsA + m.fittsB * maxID)))
                 context.stroke(line, with: .color(color), lineWidth: 2)
             }
-            drawGroup(simulated, simulatedColor)
-            drawGroup(real, realColor)
+            drawGroup(simulated, simulatedFit, simulatedColor)
+            drawGroup(real, realFit, realColor)
         }
         .modifier(PlotBackground())
     }

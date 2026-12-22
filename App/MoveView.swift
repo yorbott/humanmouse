@@ -222,6 +222,11 @@ struct MoveView: View {
                           : "Stopt met bewegen als je scherm zou gaan sluimeren, zodat dat gewoon kan gebeuren.",
                       isOn: $model.keepAwake)
                 .disabled(!model.idleEnabled)
+            RowDivider()
+            ToggleRow("Niet tijdens video",
+                      subtitle: "Wacht met bewegen zolang een andere app het scherm aanhoudt, zoals bij een film of een videogesprek.",
+                      isOn: $model.pauseDuringVideo)
+                .disabled(!model.idleEnabled)
         }
     }
 

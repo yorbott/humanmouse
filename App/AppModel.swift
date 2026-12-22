@@ -130,6 +130,12 @@ final class AppModel: ObservableObject {
             updateActivity()
         }
     }
+    /// Do not start moving while another app keeps the screen on, as a playing video does.
+    @Published var pauseDuringVideo = UserDefaults.standard.bool(forKey: "pauseDuringVideo") {
+        didSet { UserDefaults.standard.set(pauseDuringVideo, forKey: "pauseDuringVideo") }
+    }
+    /// Idle long enough to start, but waiting for a video to end.
+    @Published private(set) var isHeldByVideo = false
     /// Start hidden in the menu bar when you log in.
     @Published var startAtLogin = LoginItem.isEnabled {
         didSet {
@@ -325,8 +331,12 @@ final class AppModel: ObservableObject {
     var isCalibrating: () -> Bool = { false }
 
     private let stopFlag = StopFlag()
+    /// Work that moves the mouse, so quitting can wait until it has let go of the buttons.
+    private let playback = DispatchGroup()
+    private var isStartingIdle = false
     private var idleTimer: Timer?
     private var activityToken: NSObjectProtocol?
+    private var activityIsPrecise = false
     private var awakeToken: NSObjectProtocol?
     private var statusBar: StatusBarController?
     private var hotKey: HotKey?
@@ -347,6 +357,19 @@ final class AppModel: ObservableObject {
         }
         center.addObserver(forName: Notification.Name("com.apple.screensaver.didstop"), object: nil, queue: .main) { _ in
             ScreenWatch.shared.screensaverRunning = false
+        }
+        // Sent when the Accessibility permission of any app changes; it takes effect just after.
+        center.addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.refreshTrust() }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.finishPlayback()
+        }
+        // The Dock icon comes and goes with the windows.
+        for name in [NSWindow.willCloseNotification, NSWindow.didBecomeMainNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                DispatchQueue.main.async { self?.updateDockIcon() }
+            }
         }
         updateIdleWatcher()
         loadSavedMovements()
@@ -403,7 +426,11 @@ final class AppModel: ObservableObject {
         if now != trusted { trusted = now }
         // Permission is often granted after launch (every ad-hoc build loses it): start the
         // reverser then too, or the switch would read "on" while nothing is reversed.
-        if trusted, reverseMouseScroll, !scrollReverser.isRunning { startScrollReverser() }
+        if !trusted {
+            scrollReverser.stop()
+        } else if reverseMouseScroll, !scrollReverser.isRunning {
+            startScrollReverser()
+        }
     }
 
     /// Starts or stops the scroll-wheel reverser to match the setting. Intercepting events needs
@@ -578,6 +605,13 @@ final class AppModel: ObservableObject {
         stopFlag.value = true
     }
 
+    /// Before quitting (also to install an update): stop moving and wait, briefly, until a held
+    /// mouse button has been released.
+    private func finishPlayback() {
+        stopFlag.value = true
+        _ = playback.wait(timeout: .now() + 0.5)
+    }
+
     /// Lets the user point at a spot: after 3 seconds the cursor position is taken.
     func capturePosition() {
         guard !isCapturingPosition else { return }
@@ -619,7 +653,10 @@ final class AppModel: ObservableObject {
         let keepAwake = self.keepAwake
         let guardOn = guardEnabled || idle
         let flag = stopFlag
+        let playback = self.playback
+        playback.enter()
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            defer { playback.leave() }
             let driver = MacMouseDriver()
             driver.guardEnabled = guardOn
             if idle {
@@ -665,6 +702,7 @@ final class AppModel: ObservableObject {
         idleTimer = nil
         updateActivity()
         guard idleEnabled else {
+            isHeldByVideo = false
             if idleActive { stop() }
             return
         }
@@ -679,13 +717,17 @@ final class AppModel: ObservableObject {
     /// the idle check is throttled to minutes and playback timing gets choppy.
     private func updateActivity() {
         let needed = idleEnabled || isRunning
-        if needed && activityToken == nil {
-            activityToken = ProcessInfo.processInfo.beginActivity(
-                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
-                reason: "HumanMouse: inactiviteit bewaken en bewegingen precies op tijd afspelen")
-        } else if !needed, let token = activityToken {
+        // Precise timing costs battery and is only useful while the mouse is moving.
+        if let token = activityToken, !needed || activityIsPrecise != isRunning {
             ProcessInfo.processInfo.endActivity(token)
             activityToken = nil
+        }
+        if needed && activityToken == nil {
+            activityIsPrecise = isRunning
+            activityToken = ProcessInfo.processInfo.beginActivity(
+                options: isRunning ? [.userInitiatedAllowingIdleSystemSleep, .latencyCritical]
+                                   : .userInitiatedAllowingIdleSystemSleep,
+                reason: isRunning ? "HumanMouse: bewegingen precies op tijd afspelen" : "HumanMouse: inactiviteit bewaken")
         }
         // From the moment automatic movement is on, not only while moving: the screen saver
         // could otherwise start during the waiting time.
@@ -698,28 +740,51 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func checkIdle() {
+    /// Nothing else is using the mouse or needs it left alone.
+    private var canStartIdle: Bool {
         // A finished or failed comparison must not block idle mode: only a running one does.
-        guard idleEnabled, !isRunning, !isRecording, !isCalibrating(), !compareIsRunning else { return }
-        // Never behind a locked screen; and, unless asked to keep it awake, not on a resting one.
-        guard !ScreenWatch.shared.screenLocked() else { return }
-        if !keepAwake && ScreenWatch.shared.screenResting() { return }
+        idleEnabled && !isRunning && !isRecording && !isCalibrating() && !compareIsRunning
+            // Never behind a locked screen; and, unless asked to keep it awake, not on a resting one.
+            && !ScreenWatch.shared.screenLocked() && (keepAwake || !ScreenWatch.shared.screenResting())
+            && UserActivity.secondsIdle() >= idleMinutes * 60
+    }
+
+    private func checkIdle() {
         if let rested = restedAt {
             // Stopped to let the screen sleep: only start again after the user was back.
-            guard UserActivity.secondsIdle() < Date().timeIntervalSince(rested) else { return }
-            restedAt = nil
+            if UserActivity.secondsIdle() < Date().timeIntervalSince(rested) { restedAt = nil }
             return
         }
-        guard UserActivity.secondsIdle() >= idleMinutes * 60 else { return }
+        let ready = canStartIdle
+        let held = ready && pauseDuringVideo && ScreenWatch.otherAppKeepsDisplayOn()
+        if held != isHeldByVideo { isHeldByVideo = held }
+        guard ready, !held, !isStartingIdle else { return }
         refreshTrust()
         guard trusted else { return }
+        if keepAwake {
+            startIdle(restTimeout: nil)
+            return
+        }
+        // Asking macOS when the screen would rest runs two small programs: not on the main thread.
+        isStartingIdle = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let timeout = ScreenWatch.restTimeout()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isStartingIdle = false
+                if self.canStartIdle { self.startIdle(restTimeout: timeout) }
+            }
+        }
+    }
+
+    private func startIdle(restTimeout: Double?) {
         let minutes = Int(idleMinutes)
         let options = wanderOptions
         let widths = wanderWidths
         // Our own movement counts as activity for macOS, so the screen would never sleep.
         // Unless asked to keep it awake, stop when macOS would have let it rest.
         var deadline: Date? = nil
-        if !keepAwake, let timeout = ScreenWatch.restTimeout() {
+        if let timeout = restTimeout {
             let remaining = timeout - UserActivity.secondsIdle()
             guard remaining > 5 else {
                 restedAt = Date()
@@ -767,7 +832,9 @@ final class AppModel: ObservableObject {
     /// What is switched on and really working, in a few words, for the menu bar.
     var activeFeatures: [String] {
         var active: [String] = []
-        if idleEnabled { active.append("beweegt na \(Int(idleMinutes)) min inactiviteit") }
+        if idleEnabled {
+            active.append(isHeldByVideo ? "wacht tot de video stopt" : "beweegt na \(Int(idleMinutes)) min inactiviteit")
+        }
         if reverseMouseScroll && trusted { active.append("muiswiel omgekeerd") }
         if screenDimmer.enabled { active.append("scherm gedimd") }
         return active
@@ -797,26 +864,57 @@ final class AppModel: ObservableObject {
         mainWindow = window
         if first && LoginItem.launchedAtLogin {
             // Started at login: stay out of the way, in the menu bar.
-            DispatchQueue.main.async { window.orderOut(nil) }
+            DispatchQueue.main.async {
+                window.orderOut(nil)
+                self.updateDockIcon()
+            }
+        }
+    }
+
+    /// In the Dock only while a window is open; without one the app lives in the menu bar.
+    private func updateDockIcon() {
+        guard !NSApp.isHidden else { return }  // hidden windows are still open
+        let hasWindow = NSApp.windows.contains {
+            ($0.isVisible || $0.isMiniaturized) && $0.styleMask.contains(.titled) && $0.canBecomeMain
+        }
+        setInDock(hasWindow)
+    }
+
+    private func setInDock(_ inDock: Bool) {
+        let policy: NSApplication.ActivationPolicy = inDock ? .regular : .accessory
+        guard NSApp.activationPolicy() != policy else { return }
+        NSApp.setActivationPolicy(policy)
+        if inDock { applyAppIcon() }
+    }
+
+    /// Shows a window from the menu bar. macOS needs a moment after the app gets its Dock icon
+    /// back before it lets a window come to the front.
+    private func bringForward(_ show: @escaping () -> Void) {
+        setInDock(true)
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            show()
         }
     }
 
     /// HumanMouse › Instellingen…, also from the menu bar panel.
     func openSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        if #available(macOS 13, *) {
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        } else {
-            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+        bringForward {
+            if #available(macOS 13, *) {
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            } else {
+                NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+            }
         }
     }
 
     func showMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        if let window = mainWindow {
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            NSApp.sendAction(#selector(NSResponder.newWindowForTab(_:)), to: nil, from: nil)
+        bringForward { [weak self] in
+            if let window = self?.mainWindow {
+                window.makeKeyAndOrderFront(nil)
+            } else {
+                NSApp.sendAction(#selector(NSResponder.newWindowForTab(_:)), to: nil, from: nil)
+            }
         }
     }
 
@@ -986,8 +1084,11 @@ final class AppModel: ObservableObject {
         let flag = stopFlag
         let deadline = Date().addingTimeInterval(max(120, seconds * 4 + 30))
         let total = trials.count
+        let playback = self.playback
+        playback.enter()
 
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            defer { playback.leave() }
             // Any key pressed from here on means: stop and give me the mouse.
             let loopStart = Date()
             let stopRequested = {

@@ -2,6 +2,7 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import IOKit.pwr_mgt
 
 public enum DriverError: Error, CustomStringConvertible {
     case notTrusted
@@ -61,6 +62,11 @@ public final class MacMouseDriver {
     /// When this driver last clicked or scrolled itself, to tell its own clicks from the user's.
     private var lastOwnButtonOrScroll: UInt64 = 0
     public var guardEnabled = true
+    private var handWatch: HandWatch?
+    /// How often to look for a returning user: often enough to feel immediate, but far less
+    /// work than asking macOS before every single movement.
+    private static let checkInterval: UInt64 = 20_000_000
+    private var nextCheck: UInt64 = 0
     /// When set, the cursor is also warped to each posted point. Used while the mouse is
     /// disassociated (locked): a posted event alone may not move the cursor then, so this
     /// guarantees it is placed. Harmless otherwise — the warp target equals the posted point.
@@ -137,6 +143,8 @@ public final class MacMouseDriver {
         lastPosted = MacMouseDriver.currentLocation()
         deltaRemainder = .zero
         guardStrikes = 0
+        nextCheck = 0
+        handWatch?.reset()
         return Vec2(Double(lastPosted.x), Double(lastPosted.y))
     }
 
@@ -165,20 +173,37 @@ public final class MacMouseDriver {
 
     public func play(_ samples: [TrajectorySample]) throws {
         let start = DispatchTime.now().uptimeNanoseconds
+        if guardEnabled && handWatch == nil { handWatch = HandWatch() }
         for sample in samples {
-            sleep(until: start + UInt64(max(0, sample.t) * 1e9))
-            if let stop = shouldStop, stop() { throw DriverError.cancelled }
-            // Checked on every sample, also while the cursor rests, so a returning user
-            // is noticed during pauses too.
-            try checkForUserInput()
+            let due = start + UInt64(max(0, sample.t) * 1e9)
             let p = onScreen(sample.position)
-            if p == lastPosted { continue }
+            guard isVisibleStep(from: cursor, to: Vec2(Double(p.x), Double(p.y)), scale: scale(at: p)) else {
+                // At rest there is nothing to send and no need to be precise: only keep an
+                // eye on the user, and leave the processor alone.
+                if due >= nextCheck {
+                    rest(until: due)
+                    try check()
+                }
+                continue
+            }
+            sleep(until: due)
+            try check()
             try postMove(to: p)
             if capturing {
                 let t = Double(DispatchTime.now().uptimeNanoseconds - captureStart) / 1e9
                 captured.append(TrajectorySample(t: t, position: Vec2(Double(p.x), Double(p.y))))
             }
         }
+        if let last = samples.last { rest(until: start + UInt64(max(0, last.t) * 1e9)) }
+    }
+
+    /// Throws when playback has to stop. Does the real work at most every `checkInterval`.
+    private func check() throws {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard now >= nextCheck else { return }
+        nextCheck = now + MacMouseDriver.checkInterval
+        if let stop = shouldStop, stop() { throw DriverError.cancelled }
+        try checkForUserInput()
     }
 
     public func press(_ button: CGMouseButton, clickState: Int64 = 1) throws {
@@ -219,8 +244,8 @@ public final class MacMouseDriver {
         for tick in ticks {
             let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, tick.delay) * 1e9)
             sleep(until: deadline)
-            if let stop = shouldStop, stop() { throw DriverError.cancelled }
-            try checkForUserInput()
+            nextCheck = 0
+            try check()
             try scroll(lines: tick.lines)
         }
     }
@@ -264,8 +289,14 @@ public final class MacMouseDriver {
         return CGPoint(x: x, y: y)
     }
 
+    private func scale(at p: CGPoint) -> Double {
+        displays.first { $0.bounds.contains(p) }?.scale ?? 1
+    }
+
     private func checkForUserInput() throws {
         guard guardEnabled else { return }
+        if handWatch?.handIsBack == true { throw DriverError.userTookOver }
+        // Also catches the pointer being put elsewhere without a mouse, by another program.
         let actual = MacMouseDriver.currentLocation()
         let gap = hypot(Double(actual.x - lastPosted.x), Double(actual.y - lastPosted.y))
         if gap > 6 {
@@ -296,6 +327,7 @@ public final class MacMouseDriver {
         deltaRemainder = CGPoint(x: dx - ix, y: dy - iy)
         event.setIntegerValueField(.mouseEventDeltaX, value: Int64(ix))
         event.setIntegerValueField(.mouseEventDeltaY, value: Int64(iy))
+        event.setIntegerValueField(.eventSourceUserData, value: HandWatch.ownMark)
         event.post(tap: .cghidEventTap)
         // While the mouse is locked (disassociated), a posted event may not move the cursor,
         // so place it explicitly. Same target as the event, so it is a no-op when posting
@@ -313,14 +345,20 @@ public final class MacMouseDriver {
         event.post(tap: .cghidEventTap)
     }
 
-    /// Sleeps coarsely, then spins for the last ~1.5 ms for sub-millisecond accuracy.
+    /// Sleeps without spinning: a millisecond late does not matter while nothing moves.
+    private func rest(until deadline: UInt64) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        if deadline > now { usleep(UInt32((deadline - now) / 1000)) }
+    }
+
+    /// Sleeps until just before the deadline, then spins for sub-millisecond accuracy.
     private func sleep(until deadline: UInt64) {
         while true {
             let now = DispatchTime.now().uptimeNanoseconds
             if now >= deadline { return }
             let remaining = deadline - now
-            if remaining > 2_000_000 {
-                usleep(UInt32((remaining - 1_500_000) / 1000))
+            if remaining > 700_000 {
+                usleep(UInt32((remaining - 500_000) / 1000))
             }
         }
     }
@@ -421,6 +459,22 @@ public final class ScreenWatch {
 
     /// Shown by `pmset -g assertions`.
     static let keepAwakeReason = "HumanMouse: scherm wakker houden"
+
+    /// Another app keeps the display on, as video players, browsers and video calls do while
+    /// something plays.
+    public static func otherAppKeepsDisplayOn() -> Bool {
+        var result: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&result) == kIOReturnSuccess,
+              let byProcess = result?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
+        let own = getpid()
+        return byProcess.contains { pid, assertions in
+            pid.int32Value != own && assertions.contains { assertion in
+                let type = assertion["AssertType"] as? String
+                let level = (assertion["AssertLevel"] as? NSNumber)?.intValue ?? 0
+                return level > 0 && (type == "PreventUserIdleDisplaySleep" || type == "NoDisplaySleepAssertion")
+            }
+        }
+    }
 
     /// Seconds of inactivity after which macOS turns the display off or starts the screen
     /// saver, whichever comes first; nil when neither is set.

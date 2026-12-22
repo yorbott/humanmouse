@@ -10,26 +10,20 @@ import Foundation
 /// (IsContinuous = 1); a wheel scrolls in notches (0), so only the notched events are inverted.
 /// The app's own posted scrolls (from the motion engine) are matched by source PID and left as is.
 ///
-/// macOS holds every scroll, the trackpad's included, until an active tap answers. The tap
-/// therefore has a high-priority thread of its own, so a busy main thread never makes scrolling
+/// macOS holds every scroll, the trackpad's included, until an active tap answers. EventTap
+/// therefore gives it a high-priority thread, so a busy main thread never makes scrolling
 /// stutter, and an activity token keeps App Nap from slowing it down while no window is open.
 ///
 /// Call start() and stop() on the main thread.
 public final class ScrollReverser {
-    /// What the tap thread needs. The thread keeps it alive until its run loop ends.
-    private final class Tap {
-        var port: CFMachPort?
-        var runLoop: CFRunLoop?
-    }
-
-    private var tap: Tap?
+    private var tap: EventTap?
     private var activity: NSObjectProtocol?
 
     public init() {}
 
     deinit { stop() }
 
-    public var isRunning: Bool { tap != nil }
+    public var isRunning: Bool { tap?.isEnabled == true }
 
     /// Starts intercepting scroll events. Requires Accessibility permission. Returns whether the
     /// event tap was actually created, so a caller learns about a failure (e.g. not trusted)
@@ -37,43 +31,18 @@ public final class ScrollReverser {
     @discardableResult
     public func start() -> Bool {
         if isRunning { return true }
-        let tap = Tap()
-        let mask = CGEventMask(1) << CGEventMask(CGEventType.scrollWheel.rawValue)
-        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                           options: .defaultTap, eventsOfInterest: mask,
-                                           callback: { _, type, event, refcon in
-            if let refcon = refcon {
-                let tap = Unmanaged<Tap>.fromOpaque(refcon).takeUnretainedValue()
-                ScrollReverser.handle(type, event, port: tap.port)
-            }
-            return Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(tap).toOpaque()) else { return false }
-        tap.port = port
-
-        let ready = DispatchSemaphore(value: 0)
-        let thread = Thread {
-            tap.runLoop = CFRunLoopGetCurrent()
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
-            ready.signal()
-            withExtendedLifetime(tap) { CFRunLoopRun() }
+        stop()  // a tap that macOS switched off does not come back by itself
+        tap = EventTap([.scrollWheel], place: .headInsertEventTap, options: .defaultTap, name: "ScrollReverser") { _, event in
+            ScrollReverser.handle(event)
         }
-        thread.name = "ScrollReverser"
-        thread.qualityOfService = .userInteractive
-        thread.start()
-        ready.wait()
-
-        self.tap = tap
+        guard tap != nil else { return false }
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                          reason: "Scrollrichting van de muis omkeren")
         return true
     }
 
     public func stop() {
-        guard let tap = tap else { return }
-        self.tap = nil
-        // Invalidating the port also removes its source, so the run loop has nothing left to run.
-        if let port = tap.port { CFMachPortInvalidate(port) }
-        if let runLoop = tap.runLoop { CFRunLoopStop(runLoop) }
+        tap = nil
         if let activity = activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
     }
@@ -81,20 +50,12 @@ public final class ScrollReverser {
     private static let ownPID = Int64(getpid())
 
     /// Runs on the tap thread for every scroll on the Mac: keep it short.
-    private static func handle(_ type: CGEventType, _ event: CGEvent, port: CFMachPort?) {
-        switch type {
-        case .scrollWheel:
-            // Leave the trackpad / Magic Mouse (continuous) untouched, and never flip the app's
-            // own posted scrolls (the motion engine).
-            guard event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0,
-                  event.getIntegerValueField(.eventSourceUnixProcessID) != ownPID else { return }
-            invert(event)
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            // macOS can disable a slow or busy tap; bring it straight back.
-            if let port = port { CGEvent.tapEnable(tap: port, enable: true) }
-        default:
-            break
-        }
+    private static func handle(_ event: CGEvent) {
+        // Leave the trackpad / Magic Mouse (continuous) untouched, and never flip the app's own
+        // posted scrolls (the motion engine).
+        guard event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0,
+              event.getIntegerValueField(.eventSourceUnixProcessID) != ownPID else { return }
+        invert(event)
     }
 
     /// Negates every scroll axis so the wheel scrolls the other way, across the line, pixel and

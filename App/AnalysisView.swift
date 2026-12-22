@@ -322,6 +322,7 @@ struct AnalysisView: View {
             VStack(alignment: .leading, spacing: 10) {
                 FittsChart(real: report.realFeatures, simulated: report.simulatedFeatures,
                            realColor: realColor, simulatedColor: simColor)
+                    .equatable()
                     .frame(height: 240)
                 legend(report)
             }

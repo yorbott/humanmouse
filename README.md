@@ -175,6 +175,10 @@ Hoe vaak er geklikt en gescrold wordt, en hoe een scrollbeweging eruitziet, leer
 
 **Sluimer.** Standaard stopt automatisch bewegen zodra je scherm volgens je instellingen zou gaan sluimeren of de schermbeveiliging zou starten, en wacht het tot je terug bent. Met *Scherm wakker houden* vraagt HumanMouse macOS om het scherm aan te houden zolang automatisch bewegen aanstaat: geen sluimer en geen schermbeveiliging, ook niet tijdens de wachttijd. Je Mac vergrendelt dan dus ook niet vanzelf. Vergrendel je hem zelf, dan stopt het altijd. Controleren kan met `pmset -g assertions`: daar staat dan *HumanMouse: scherm wakker houden*.
 
+**Video.** Kijk je een film, dan raak je de muis ook een tijd niet aan. Met *Niet tijdens video* begint automatisch bewegen pas als geen andere app het scherm meer aanhoudt. Dat geldt ook voor videogesprekken en voor apps als Amphetamine. Standaard staat dit uit.
+
+**Dock.** HumanMouse staat alleen in het Dock zolang er een venster open is. Sluit je dat, dan blijft het in de menubalk.
+
 **Sneltoetsen.** Met ⌃⌥⌘I zet je automatisch bewegen aan of uit, vanuit elke app; je hoort een kort geluid. Met ⌃⌥⌘D zet je het extra dimmen aan of uit, zonder geluid: handig als het scherm te donker is om het menu te vinden. In de app start ⌘R een demo, stopt Esc of ⌘. hem, en wissel je met ⌘1 tot ⌘4 van onderdeel.
 
 **Starten bij inloggen.** Met *Start bij inloggen* (in *HumanMouse › Instellingen…*, ⌘,) opent HumanMouse zonder venster als je inlogt en staat het alleen in de menubalk. Dit maakt `~/Library/LaunchAgents/com.github.yorbott.humanmouse.plist` aan.
@@ -235,7 +239,11 @@ Sources/HumanMotion/      puur bewegingsmodel (portable, getest)
   MotionLibrary.swift       bewegingen opbouwen uit je eigen opnames
   FeedbackHand.swift        virtuele hand met optimale terugkoppeling (LQR, visuele vertraging)
   DensePath.swift           gedeeld padformaat
+  PointerRules.swift        wanneer iets een echte beweging is
+  TrainingData.swift        trainingsmap en bewaarde bewegingen samen
   MacMouseDriver.swift      CGEvent-driver en recorder (alleen macOS)
+  EventTap.swift            meeluisteren met muisgebeurtenissen (alleen macOS)
+  ScrollReverser.swift      muiswiel omkeren (alleen macOS)
 Sources/humanmouse/       CLI
 App/                      SwiftUI-app (make app)
 Tests/HumanMotionTests/   unit tests

@@ -27,5 +27,35 @@ final class ScreenWatchTests: XCTestCase {
         ScreenWatch.allowRest(token)
         XCTAssertEqual(try ourAssertions(), [])
     }
+
+    /// `caffeinate -d` asks for the same thing as a playing video.
+    func testNoticesAnotherAppKeepingTheDisplayOn() throws {
+        let before = ScreenWatch.otherAppKeepsDisplayOn()
+        let own = ScreenWatch.keepAwake()
+        XCTAssertEqual(ScreenWatch.otherAppKeepsDisplayOn(), before, "our own request must not count")
+        ScreenWatch.allowRest(own)
+
+        let video = Process()
+        video.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
+        video.arguments = ["-d", "-t", "20"]
+        try video.run()
+        defer { video.terminate() }
+        let deadline = Date().addingTimeInterval(5)
+        while !ScreenWatch.otherAppKeepsDisplayOn() && Date() < deadline { usleep(50_000) }
+        XCTAssertTrue(ScreenWatch.otherAppKeepsDisplayOn())
+    }
+
+    /// The driver must recognise its own movements, or it would stop itself at once.
+    func testOwnMovementsDoNotCountAsTheUser() throws {
+        try XCTSkipUnless(MacMouseDriver.isTrusted(prompt: false), "needs Accessibility permission")
+        let watch = try XCTUnwrap(HandWatch())
+        let driver = MacMouseDriver()
+        let start = driver.syncCursor()
+        let session = MotionSession(profile: .standard, seed: 1)
+        try driver.play(session.move(from: start, to: start + Vec2(120, 80)))
+        try driver.play(session.hover(at: driver.cursor, duration: 0.5))
+        print("own movements: pointer moved \(driver.cursor.distance(to: start)) pt")
+        XCTAssertFalse(watch.handIsBack)
+    }
 }
 #endif

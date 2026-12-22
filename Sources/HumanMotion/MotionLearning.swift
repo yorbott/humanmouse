@@ -30,7 +30,7 @@ public struct Trial: Sendable, Codable, Equatable {
 }
 
 /// Kinematic features of a single movement, measured the same way for real and simulated data.
-public struct TrialFeatures: Sendable {
+public struct TrialFeatures: Sendable, Equatable {
     public var distance: Double
     public var width: Double
     public var indexOfDifficulty: Double
